@@ -1505,7 +1505,7 @@ class _PuskesmasFormIbuHamilState extends ConsumerState<PuskesmasFormIbuHamil> {
                               borderRadius: BorderRadius.circular(100),
                             ),
                             child: Text(
-                              'DLC INOVASI STANDAR KEMENKES',
+                              'DLC MOMICARE • STANDAR KEMENKES',
                               style: GoogleFonts.outfit(
                                 fontSize: 7,
                                 fontWeight: FontWeight.w900,
@@ -1526,7 +1526,7 @@ class _PuskesmasFormIbuHamilState extends ConsumerState<PuskesmasFormIbuHamil> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Form Pemeriksaan Ibu Hamil',
+                        'MomiCare • Form Pemeriksaan Ibu Hamil',
                         style: GoogleFonts.outfit(
                           fontSize: 20,
                           fontWeight: FontWeight.w900,

@@ -3854,7 +3854,7 @@ class _PuskesmasProfileState extends ConsumerState<PuskesmasProfile> {
 
         const SizedBox(height: 18),
 
-        // CARD 2: DLC KIA (Kesehatan Ibu & Anak)
+        // CARD 2: MomiCare (Kesehatan Ibu Hamil & KIA)
         Container(
           padding: const EdgeInsets.all(24),
           decoration: BoxDecoration(
@@ -3888,7 +3888,7 @@ class _PuskesmasProfileState extends ConsumerState<PuskesmasProfile> {
                         Row(
                           children: [
                             Text(
-                              'DLC KIA (Kesehatan Ibu & Anak)',
+                              'MomiCare (Kesehatan Ibu Hamil & KIA)',
                               style: GoogleFonts.outfit(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w900,

@@ -1,3 +1,4 @@
+import 'dart:math' show max;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,7 +10,14 @@ import 'package:mapotech/shared/supabase_service.dart';
 
 /// Profil Pasien — dedicated profile page for the masyarakat/pasien role.
 class PasienProfile extends ConsumerStatefulWidget {
-  const PasienProfile({super.key});
+  final int initialTab;
+  final List<Map<String, dynamic>>? initialFamilyMembers;
+
+  const PasienProfile({
+    super.key,
+    this.initialTab = 0,
+    this.initialFamilyMembers,
+  });
 
   @override
   ConsumerState<PasienProfile> createState() => _PasienProfileState();
@@ -19,8 +27,8 @@ class _PasienProfileState extends ConsumerState<PasienProfile> {
   final SupabaseService _db = SupabaseService();
   bool _isLoading = true;
   bool _isSaving = false;
-  int _activeTab =
-      0; // 0: Profil & Identitas Pasien, 1: Informasi Keluarga (KK)
+  late int
+  _activeTab; // 0: Profil & Identitas Pasien, 1: Informasi Keluarga (KK)
 
   // Patient detail from database (bpjs/qr_token/no_kk/accept_kk/is_kepala_keluarga)
   Map<String, dynamic>? _patientDetail;
@@ -42,6 +50,12 @@ class _PasienProfileState extends ConsumerState<PasienProfile> {
   @override
   void initState() {
     super.initState();
+    _activeTab = widget.initialTab.clamp(0, 1);
+    if (widget.initialFamilyMembers != null) {
+      _familyMembers = List<Map<String, dynamic>>.from(
+        widget.initialFamilyMembers!,
+      );
+    }
     final user = ref.read(landingPageProvider).loggedInUser;
 
     _nameController = TextEditingController(text: user?['name'] ?? 'Alvin');
@@ -329,7 +343,8 @@ class _PasienProfileState extends ConsumerState<PasienProfile> {
     if (user == null) return;
 
     final nikVal = _nikController.text.trim();
-    if (nikVal.isNotEmpty && (nikVal.length != 16 || !RegExp(r'^\d{16}$').hasMatch(nikVal))) {
+    if (nikVal.isNotEmpty &&
+        (nikVal.length != 16 || !RegExp(r'^\d{16}$').hasMatch(nikVal))) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('NIK harus 16 digit angka numerik!'),
@@ -340,10 +355,15 @@ class _PasienProfileState extends ConsumerState<PasienProfile> {
     }
 
     final phoneVal = _phoneController.text.trim();
-    if (phoneVal.isNotEmpty && (phoneVal.length < 11 || phoneVal.length > 13 || !RegExp(r'^\d{11,13}$').hasMatch(phoneVal))) {
+    if (phoneVal.isNotEmpty &&
+        (phoneVal.length < 11 ||
+            phoneVal.length > 13 ||
+            !RegExp(r'^\d{11,13}$').hasMatch(phoneVal))) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Nomor telepon harus angka numerik antara 11 - 13 digit!'),
+          content: Text(
+            'Nomor telepon harus angka numerik antara 11 - 13 digit!',
+          ),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -632,7 +652,9 @@ class _PasienProfileState extends ConsumerState<PasienProfile> {
                       decoration: BoxDecoration(
                         color: purple.withValues(alpha: 0.06),
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: purple.withValues(alpha: 0.2)),
+                        border: Border.all(
+                          color: purple.withValues(alpha: 0.2),
+                        ),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -990,10 +1012,14 @@ class _PasienProfileState extends ConsumerState<PasienProfile> {
                         onPressed: () async {
                           if (nameCtrl.text.trim().isEmpty) return;
                           final nikVal = nikCtrl.text.trim();
-                          if (nikVal.isNotEmpty && (nikVal.length != 16 || !RegExp(r'^\d{16}$').hasMatch(nikVal))) {
+                          if (nikVal.isNotEmpty &&
+                              (nikVal.length != 16 ||
+                                  !RegExp(r'^\d{16}$').hasMatch(nikVal))) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                content: Text('NIK harus 16 digit angka numerik!'),
+                                content: Text(
+                                  'NIK harus 16 digit angka numerik!',
+                                ),
                                 backgroundColor: Colors.redAccent,
                               ),
                             );
@@ -1352,6 +1378,7 @@ class _PasienProfileState extends ConsumerState<PasienProfile> {
                   inputBg,
                   purple,
                   isDark,
+                  isRev,
                 ),
             ],
           );
@@ -1735,8 +1762,14 @@ class _PasienProfileState extends ConsumerState<PasienProfile> {
     Color inputBg,
     Color purple,
     bool isDark,
+    bool isRev,
   ) {
     final bool isMyKkPending = _patientDetail?['accept_kk'] == false;
+    final Color tableHeaderBg = isDark
+        ? const Color(0xFF1E1E22)
+        : (isRev
+              ? const Color(0xFFF3E8FF).withValues(alpha: 0.45)
+              : const Color(0xFFF6F8FA));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2080,273 +2113,15 @@ class _PasienProfileState extends ConsumerState<PasienProfile> {
                   ),
                 )
               else
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: DataTable(
-                    columnSpacing: 18,
-                    headingRowColor: WidgetStateProperty.all(inputBg),
-                    columns: [
-                      DataColumn(
-                        label: Text(
-                          'NO',
-                          style: GoogleFonts.outfit(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: textColor,
-                          ),
-                        ),
-                      ),
-                      DataColumn(
-                        label: Text(
-                          'NAMA LENGKAP & NIK',
-                          style: GoogleFonts.outfit(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: textColor,
-                          ),
-                        ),
-                      ),
-                      DataColumn(
-                        label: Text(
-                          'HUBUNGAN KELUARGA',
-                          style: GoogleFonts.outfit(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: textColor,
-                          ),
-                        ),
-                      ),
-                      DataColumn(
-                        label: Text(
-                          'USIA / GENDER',
-                          style: GoogleFonts.outfit(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: textColor,
-                          ),
-                        ),
-                      ),
-                      DataColumn(
-                        label: Text(
-                          'GOL. DARAH',
-                          style: GoogleFonts.outfit(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: textColor,
-                          ),
-                        ),
-                      ),
-                      DataColumn(
-                        label: Text(
-                          'NO. BPJS / JKN',
-                          style: GoogleFonts.outfit(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: textColor,
-                          ),
-                        ),
-                      ),
-                      DataColumn(
-                        label: Text(
-                          'STATUS PERSETUJUAN',
-                          style: GoogleFonts.outfit(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: textColor,
-                          ),
-                        ),
-                      ),
-                      DataColumn(
-                        label: Text(
-                          'AKSI',
-                          style: GoogleFonts.outfit(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: textColor,
-                          ),
-                        ),
-                      ),
-                    ],
-                    rows: _familyMembers.asMap().entries.map((entry) {
-                      final idx = entry.key + 1;
-                      final m = entry.value;
-                      final String? memberId = m['id']?.toString();
-                      final String? memberUserId = m['member_user_id']
-                          ?.toString();
-                      final bool isAccepted = m['accept_kk'] != false;
-
-                      return DataRow(
-                        cells: [
-                          DataCell(
-                            Text(
-                              '$idx',
-                              style: GoogleFonts.outfit(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: subtitleColor,
-                              ),
-                            ),
-                          ),
-                          DataCell(
-                            Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  m['nama'] ?? '-',
-                                  style: GoogleFonts.outfit(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: textColor,
-                                  ),
-                                ),
-                                Text(
-                                  'NIK: ${m['nik'] ?? '-'}',
-                                  style: GoogleFonts.outfit(
-                                    fontSize: 9.5,
-                                    color: subtitleColor,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          DataCell(
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: purple.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                m['hubungan'] ?? 'Anggota',
-                                style: GoogleFonts.outfit(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: purple,
-                                ),
-                              ),
-                            ),
-                          ),
-                          DataCell(
-                            Text(
-                              '${m['usia'] ?? '-'} (${m['gender'] ?? '-'})',
-                              style: GoogleFonts.outfit(
-                                fontSize: 11,
-                                color: textColor,
-                              ),
-                            ),
-                          ),
-                          DataCell(
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.redAccent.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                m['gol_darah'] ?? m['golDarah'] ?? 'O+',
-                                style: GoogleFonts.outfit(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.redAccent,
-                                ),
-                              ),
-                            ),
-                          ),
-                          DataCell(
-                            Text(
-                              m['no_bpjs'] ?? m['noBpjs'] ?? '-',
-                              style: GoogleFonts.outfit(
-                                fontSize: 10.5,
-                                color: subtitleColor,
-                              ),
-                            ),
-                          ),
-                          DataCell(
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isAccepted
-                                    ? const Color(0xFF27AE60).withValues(alpha: 0.12)
-                                    : Colors.amber.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                isAccepted
-                                    ? 'Disetujui (Accept) ✅'
-                                    : 'Menunggu Approval ⏳',
-                                style: GoogleFonts.outfit(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: isAccepted
-                                      ? const Color(0xFF27AE60)
-                                      : Colors.amber[900],
-                                ),
-                              ),
-                            ),
-                          ),
-                          DataCell(
-                            isAccepted
-                                ? IconButton(
-                                    icon: const Icon(
-                                      Icons.delete_outline_rounded,
-                                      size: 18,
-                                      color: Colors.redAccent,
-                                    ),
-                                    onPressed: () => _deleteFamilyMemberRow(
-                                      entry.key,
-                                      memberId,
-                                    ),
-                                  )
-                                : Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      IconButton(
-                                        tooltip: 'Setujui (Accept)',
-                                        icon: const Icon(
-                                          Icons.check_circle_rounded,
-                                          size: 20,
-                                          color: Color(0xFF27AE60),
-                                        ),
-                                        onPressed: () =>
-                                            _handleAcceptOrRejectMember(
-                                              memberId ?? '',
-                                              memberUserId,
-                                              true,
-                                              entry.key,
-                                            ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Tolak (Reject)',
-                                        icon: const Icon(
-                                          Icons.cancel_rounded,
-                                          size: 20,
-                                          color: Colors.redAccent,
-                                        ),
-                                        onPressed: () =>
-                                            _handleAcceptOrRejectMember(
-                                              memberId ?? '',
-                                              memberUserId,
-                                              false,
-                                              entry.key,
-                                            ),
-                                      ),
-                                    ],
-                                  ),
-                          ),
-                        ],
-                      );
-                    }).toList(),
-                  ),
+                PasienFamilyMembersTable(
+                  familyMembers: _familyMembers,
+                  textColor: textColor,
+                  subtitleColor: subtitleColor,
+                  borderColor: borderColor,
+                  tableHeaderBg: tableHeaderBg,
+                  accentColor: purple,
+                  onDeleteMember: _deleteFamilyMemberRow,
+                  onAcceptOrReject: _handleAcceptOrRejectMember,
                 ),
             ],
           ),
@@ -2578,6 +2353,331 @@ class _PasienProfileState extends ConsumerState<PasienProfile> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Responsive full-width family members table matching the app table pattern.
+class PasienFamilyMembersTable extends StatelessWidget {
+  final List<Map<String, dynamic>> familyMembers;
+  final Color textColor;
+  final Color subtitleColor;
+  final Color borderColor;
+  final Color tableHeaderBg;
+  final Color accentColor;
+  final void Function(int index, String? memberId) onDeleteMember;
+  final void Function(
+    String memberId,
+    String? memberUserId,
+    bool accept,
+    int index,
+  )
+  onAcceptOrReject;
+
+  const PasienFamilyMembersTable({
+    super.key,
+    required this.familyMembers,
+    required this.textColor,
+    required this.subtitleColor,
+    required this.borderColor,
+    required this.tableHeaderBg,
+    required this.accentColor,
+    required this.onDeleteMember,
+    required this.onAcceptOrReject,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: borderColor),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final tableMinWidth = max(constraints.maxWidth, 860.0);
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: tableMinWidth,
+                child: Table(
+                  columnWidths: const {
+                    0: FlexColumnWidth(0.6), // NO
+                    1: FlexColumnWidth(2.2), // NAMA LENGKAP & NIK
+                    2: FlexColumnWidth(1.5), // HUBUNGAN KELUARGA
+                    3: FlexColumnWidth(1.4), // USIA / GENDER
+                    4: FlexColumnWidth(1.7), // NO. BPJS / JKN
+                    5: FlexColumnWidth(1.8), // STATUS PERSETUJUAN
+                    6: FlexColumnWidth(1.25), // AKSI
+                  },
+                  defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                  children: [
+                    TableRow(
+                      decoration: BoxDecoration(
+                        color: tableHeaderBg,
+                        border: Border(bottom: BorderSide(color: borderColor)),
+                      ),
+                      children: [
+                        _tableHeader('NO', subtitleColor),
+                        _tableHeader('NAMA LENGKAP & NIK', subtitleColor),
+                        _tableHeader('HUBUNGAN KELUARGA', subtitleColor),
+                        _tableHeader('USIA / GENDER', subtitleColor),
+                        _tableHeader('NO. BPJS / JKN', subtitleColor),
+                        _tableHeader('STATUS PERSETUJUAN', subtitleColor),
+                        _tableHeader(
+                          'AKSI',
+                          subtitleColor,
+                          alignment: Alignment.center,
+                        ),
+                      ],
+                    ),
+                    ...familyMembers.asMap().entries.map((entry) {
+                      final idx = entry.key + 1;
+                      final m = entry.value;
+                      final String? memberId = m['id']?.toString();
+                      final String? memberUserId = m['member_user_id']
+                          ?.toString();
+                      final bool isAccepted = m['accept_kk'] != false;
+                      final bool isLast = entry.key == familyMembers.length - 1;
+                      final Color statusColor = isAccepted
+                          ? const Color(0xFF27AE60)
+                          : Colors.amber[800]!;
+
+                      return TableRow(
+                        decoration: BoxDecoration(
+                          border: isLast
+                              ? null
+                              : Border(bottom: BorderSide(color: borderColor)),
+                          color: Colors.transparent,
+                        ),
+                        children: [
+                          _tableCell(
+                            Text(
+                              '$idx',
+                              style: GoogleFonts.outfit(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: subtitleColor,
+                              ),
+                            ),
+                          ),
+                          _tableCell(
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  m['nama'] ?? '-',
+                                  style: GoogleFonts.outfit(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: textColor,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'NIK: ${m['nik'] ?? '-'}',
+                                  style: GoogleFonts.outfit(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: subtitleColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          _tableCell(
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: accentColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(100),
+                                border: Border.all(
+                                  color: accentColor.withValues(alpha: 0.25),
+                                ),
+                              ),
+                              child: Text(
+                                m['hubungan'] ?? 'Anggota',
+                                style: GoogleFonts.outfit(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: accentColor,
+                                ),
+                              ),
+                            ),
+                          ),
+                          _tableCell(
+                            Text(
+                              '${m['usia'] ?? '-'} (${m['gender'] ?? '-'})',
+                              style: GoogleFonts.outfit(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: textColor,
+                              ),
+                            ),
+                          ),
+                          _tableCell(
+                            Text(
+                              m['no_bpjs'] ?? m['noBpjs'] ?? '-',
+                              style: GoogleFonts.outfit(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: subtitleColor,
+                              ),
+                            ),
+                          ),
+                          _tableCell(
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: statusColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(100),
+                                border: Border.all(
+                                  color: statusColor.withValues(alpha: 0.25),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    isAccepted
+                                        ? Icons.check_circle_rounded
+                                        : Icons.hourglass_top_rounded,
+                                    size: 12,
+                                    color: statusColor,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      isAccepted
+                                          ? 'Disetujui (Accept)'
+                                          : 'Menunggu Approval',
+                                      style: GoogleFonts.outfit(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: statusColor,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          _tableCell(
+                            alignment: Alignment.center,
+                            isAccepted
+                                ? IconButton(
+                                    tooltip: 'Hapus Anggota',
+                                    style: IconButton.styleFrom(
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      padding: EdgeInsets.zero,
+                                      minimumSize: const Size(28, 28),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.delete_outline_rounded,
+                                      size: 18,
+                                      color: Colors.redAccent,
+                                    ),
+                                    onPressed: () =>
+                                        onDeleteMember(entry.key, memberId),
+                                  )
+                                : Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        tooltip: 'Setujui (Accept)',
+                                        style: IconButton.styleFrom(
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                          padding: EdgeInsets.zero,
+                                          minimumSize: const Size(28, 28),
+                                        ),
+                                        icon: const Icon(
+                                          Icons.check_circle_rounded,
+                                          size: 20,
+                                          color: Color(0xFF27AE60),
+                                        ),
+                                        onPressed: () => onAcceptOrReject(
+                                          memberId ?? '',
+                                          memberUserId,
+                                          true,
+                                          entry.key,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      IconButton(
+                                        tooltip: 'Tolak (Reject)',
+                                        style: IconButton.styleFrom(
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                          padding: EdgeInsets.zero,
+                                          minimumSize: const Size(28, 28),
+                                        ),
+                                        icon: const Icon(
+                                          Icons.cancel_rounded,
+                                          size: 20,
+                                          color: Colors.redAccent,
+                                        ),
+                                        onPressed: () => onAcceptOrReject(
+                                          memberId ?? '',
+                                          memberUserId,
+                                          false,
+                                          entry.key,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                          ),
+                        ],
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _tableHeader(
+    String text,
+    Color color, {
+    Alignment alignment = Alignment.centerLeft,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      child: Align(
+        alignment: alignment,
+        child: Text(
+          text,
+          style: GoogleFonts.outfit(
+            fontSize: 8.5,
+            fontWeight: FontWeight.w900,
+            color: color,
+            letterSpacing: 0.5,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tableCell(
+    Widget child, {
+    Alignment alignment = Alignment.centerLeft,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      child: Align(alignment: alignment, child: child),
     );
   }
 }

@@ -1406,7 +1406,7 @@ class _ManagementPekerjaWidgetState
 
     final dlcSubCategories = [
       {'id': 'all_dlc', 'label': 'Semua Inovasi DLC', 'icon': Icons.auto_awesome_rounded},
-      {'id': 'kia_dlc', 'label': 'Kesehatan Ibu & Anak (KIA)', 'icon': Icons.pregnant_woman_rounded},
+      {'id': 'kia_dlc', 'label': 'MomiCare (Ibu Hamil & KIA)', 'icon': Icons.pregnant_woman_rounded},
       {'id': 'pelayanan_dlc', 'label': 'Pelayanan Medis & Posyandu', 'icon': Icons.medical_services_rounded},
       {'id': 'sistem_dlc', 'label': 'Integrasi Sistem & SatuSehat', 'icon': Icons.dns_rounded},
     ];
@@ -1636,7 +1636,7 @@ class _ManagementPekerjaWidgetState
                         ),
                         style: GoogleFonts.outfit(fontSize: 12, color: txtColor),
                         decoration: InputDecoration(
-                          hintText: 'Cari modul (Pasien, KIA, Obat, Bridging)...',
+                          hintText: 'Cari modul (Pasien, MomiCare, Obat, Bridging)...',
                           hintStyle: GoogleFonts.outfit(fontSize: 11, color: subColor.withValues(alpha: 0.6)),
                           border: InputBorder.none,
                           isDense: true,
@@ -2538,8 +2538,8 @@ final Map<String, PuskesmasPermissionModel> kPuskesmasPermissionDict = {
   'OBAT': const PuskesmasPermissionModel(id: 'OBAT', name: 'OBAT', badge: 'LINTAS', icon: Icons.medication_rounded, mainCluster: 'lintas_cluster', categoryLabel: 'Cross Cluster (Farmasi)'),
   'ANTRIAN': const PuskesmasPermissionModel(id: 'ANTRIAN', name: 'ANTRIAN', badge: 'LINTAS', icon: Icons.hourglass_empty_rounded, mainCluster: 'lintas_cluster', categoryLabel: 'Cross Cluster (Antrian)'),
 
-  'PANTAUAN IBU HAMIL': const PuskesmasPermissionModel(id: 'PANTAUAN IBU HAMIL', name: 'PANTAUAN IBU HAMIL', badge: 'DLC KIA 1', icon: Icons.pregnant_woman_rounded, mainCluster: 'custom_menu', dlcSubCat: 'kia_dlc', categoryLabel: 'DLC Kesehatan Ibu & Anak'),
-  'FORM IBU HAMIL': const PuskesmasPermissionModel(id: 'FORM IBU HAMIL', name: 'FORM PEMERIKSAAN IBU HAMIL', badge: 'DLC KIA 2', icon: Icons.assignment_rounded, mainCluster: 'custom_menu', dlcSubCat: 'kia_dlc', categoryLabel: 'DLC Kesehatan Ibu & Anak'),
+  'PANTAUAN IBU HAMIL': const PuskesmasPermissionModel(id: 'PANTAUAN IBU HAMIL', name: 'PANTAUAN IBU HAMIL (MOMICARE)', badge: 'MOMICARE 1', icon: Icons.pregnant_woman_rounded, mainCluster: 'custom_menu', dlcSubCat: 'kia_dlc', categoryLabel: 'DLC MomiCare (Ibu Hamil & KIA)'),
+  'FORM IBU HAMIL': const PuskesmasPermissionModel(id: 'FORM IBU HAMIL', name: 'FORM PEMERIKSAAN IBU HAMIL (MOMICARE)', badge: 'MOMICARE 2', icon: Icons.assignment_rounded, mainCluster: 'custom_menu', dlcSubCat: 'kia_dlc', categoryLabel: 'DLC MomiCare (Ibu Hamil & KIA)'),
   'SKRINING STUNTING': const PuskesmasPermissionModel(id: 'SKRINING STUNTING', name: 'SKRINING STUNTING & BALITA', badge: 'DLC KIA 3', icon: Icons.child_friendly_rounded, mainCluster: 'custom_menu', dlcSubCat: 'kia_dlc', categoryLabel: 'DLC Kesehatan Ibu & Anak'),
   'RUJUKAN INTERNAL': const PuskesmasPermissionModel(id: 'RUJUKAN INTERNAL', name: 'RUJUKAN INTERNAL & POLI', badge: 'DLC MED 1', icon: Icons.alt_route_rounded, mainCluster: 'custom_menu', dlcSubCat: 'pelayanan_dlc', categoryLabel: 'DLC Pelayanan Medis'),
   'HOME CARE POSYANDU': const PuskesmasPermissionModel(id: 'HOME CARE POSYANDU', name: 'HOME CARE & POSYANDU', badge: 'DLC MED 2', icon: Icons.home_work_rounded, mainCluster: 'custom_menu', dlcSubCat: 'pelayanan_dlc', categoryLabel: 'DLC Pelayanan Medis'),
@@ -2557,8 +2557,8 @@ PuskesmasPermissionModel getPermissionModel(String permId) {
 
   if (upper.contains('VITASCALE') || upper.contains('ANAK') || upper.contains('SCREENING') || upper.contains('BAYI')) {
     return PuskesmasPermissionModel(id: permId, name: permId, badge: 'DLC VTS', icon: Icons.child_care_rounded, mainCluster: 'custom_menu', dlcSubCat: 'sistem_dlc', categoryLabel: 'DLC VitaScale by MAPOTECH');
-  } else if (upper.contains('PANTAUAN') || upper.contains('FORM IBU') || upper.contains('KIA')) {
-    return PuskesmasPermissionModel(id: permId, name: permId, badge: 'DLC KIA', icon: Icons.pregnant_woman_rounded, mainCluster: 'custom_menu', dlcSubCat: 'kia_dlc', categoryLabel: 'DLC Kesehatan Ibu & Anak');
+  } else if (upper.contains('MOMICARE') || upper.contains('PANTAUAN') || upper.contains('FORM IBU') || upper.contains('KIA')) {
+    return PuskesmasPermissionModel(id: permId, name: permId, badge: 'MOMICARE', icon: Icons.pregnant_woman_rounded, mainCluster: 'custom_menu', dlcSubCat: 'kia_dlc', categoryLabel: 'DLC MomiCare (Ibu Hamil & KIA)');
   } else if (upper.contains('PASIEN') || upper.contains('PEMERIKSAAN') || upper.contains('ANTRIAN')) {
     return PuskesmasPermissionModel(id: permId, name: permId, badge: 'CL-2 & 3', icon: Icons.personal_injury_rounded, mainCluster: 'cluster_2', categoryLabel: 'Cluster 2 & 3 (Pelayanan Klinis)');
   } else if (upper.contains('OBAT') || upper.contains('INVENTORI') || upper.contains('POS') || upper.contains('PESANAN')) {

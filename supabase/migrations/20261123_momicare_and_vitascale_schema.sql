@@ -3,15 +3,63 @@
 -- Modules: MomiCare (Ibu Hamil, 0–9 Bulan) & VitaScale Anak (Balita, 0–59 Bulan)
 -- Design: Append-Only (ALL INSERT) + Blockchain Hash Chain (SHA-256)
 -- Schema: community_health_center
--- Execution Date: 2026-11-23
+-- Execution Date: 2026-11-23 (Hardened RLS, FK Indexes & extensions.digest)
 -- ==============================================================================
 
 -- 0. Buat Skema & Extension Kriptografi
+CREATE SCHEMA IF NOT EXISTS private;
 CREATE SCHEMA IF NOT EXISTS community_health_center;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- Berikan izin akses skema ke peran Supabase
+GRANT USAGE ON SCHEMA private TO anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA community_health_center TO anon, authenticated, service_role;
+
+-- Helper RLS Internal (Idempoten dengan migrasi 20261126)
+CREATE OR REPLACE FUNCTION private.is_valid_public_health_center_user(p_user_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT p_user_id IS NOT NULL
+    AND (
+      ((SELECT auth.uid()) IS NOT NULL AND (SELECT auth.uid()) = p_user_id)
+      OR EXISTS (
+        SELECT 1
+        FROM public."user" u
+        WHERE u.id = p_user_id
+          AND lower(COALESCE(u.role, '')) IN (
+            'puskesmas',
+            'ponkesdes',
+            'public_health_center',
+            'village_clinic',
+            'admin'
+          )
+      )
+    );
+$$;
+
+CREATE OR REPLACE FUNCTION private.is_existing_public_user(p_user_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT p_user_id IS NOT NULL
+    AND (
+      ((SELECT auth.uid()) IS NOT NULL AND (SELECT auth.uid()) = p_user_id)
+      OR EXISTS (SELECT 1 FROM public."user" u WHERE u.id = p_user_id)
+    );
+$$;
+
+REVOKE ALL ON FUNCTION private.is_valid_public_health_center_user(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION private.is_valid_public_health_center_user(uuid) TO anon, authenticated, service_role;
+
+REVOKE ALL ON FUNCTION private.is_existing_public_user(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION private.is_existing_public_user(uuid) TO anon, authenticated, service_role;
 
 -- ==============================================================================
 -- 1. TABEL MODUL MOMICARE (IBU HAMIL 0–9 BULAN)
@@ -20,8 +68,8 @@ GRANT USAGE ON SCHEMA community_health_center TO anon, authenticated, service_ro
 -- 1.1 Tabel Antrian Kehamilan (MomiCare Queue)
 CREATE TABLE IF NOT EXISTS community_health_center.momicare_queue (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    facility_id UUID NOT NULL REFERENCES public.user(id) ON DELETE CASCADE,
-    id_patient UUID REFERENCES public.user(id) ON DELETE SET NULL, -- NULL jika pasien belum terdaftar di Mapotech
+    facility_id UUID NOT NULL REFERENCES public."user"(id) ON DELETE CASCADE,
+    id_patient UUID REFERENCES public."user"(id) ON DELETE SET NULL, -- NULL jika pasien belum terdaftar di Mapotech
     nik VARCHAR(32) NOT NULL,
     nama_lengkap VARCHAR(128) NOT NULL,
     nama_suami VARCHAR(128),
@@ -50,7 +98,7 @@ CREATE INDEX IF NOT EXISTS idx_momicare_queue_lifecycle ON community_health_cent
 CREATE TABLE IF NOT EXISTS community_health_center.momicare_kunjungan (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     id_queue UUID NOT NULL REFERENCES community_health_center.momicare_queue(id) ON DELETE CASCADE,
-    id_patient UUID REFERENCES public.user(id) ON DELETE SET NULL,
+    id_patient UUID REFERENCES public."user"(id) ON DELETE SET NULL,
     visit_number VARCHAR(16) NOT NULL, -- 'K1', 'K2', 'K3', 'K4', 'K5', 'K6'
     visit_date DATE NOT NULL DEFAULT CURRENT_DATE,
     examiner_name VARCHAR(128) NOT NULL,
@@ -59,10 +107,11 @@ CREATE TABLE IF NOT EXISTS community_health_center.momicare_kunjungan (
     notes TEXT,
     previous_hash VARCHAR(64) NOT NULL, -- Genesis: 64 nol
     current_hash VARCHAR(64) NOT NULL,  -- SHA-256(previous_hash || id_queue || visit_number || visit_date || created_at)
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
 CREATE INDEX IF NOT EXISTS idx_momicare_kunjungan_queue ON community_health_center.momicare_kunjungan(id_queue);
+CREATE INDEX IF NOT EXISTS idx_momicare_kunjungan_patient ON community_health_center.momicare_kunjungan(id_patient);
 CREATE INDEX IF NOT EXISTS idx_momicare_kunjungan_hash ON community_health_center.momicare_kunjungan(current_hash);
 CREATE INDEX IF NOT EXISTS idx_momicare_kunjungan_date ON community_health_center.momicare_kunjungan(visit_date);
 
@@ -128,9 +177,9 @@ CREATE INDEX IF NOT EXISTS idx_momicare_reminder_status ON community_health_cent
 -- 2.1 Tabel Antrian Pemantauan Tumbuh Kembang Balita
 CREATE TABLE IF NOT EXISTS community_health_center.vitascale_anak_queue (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    facility_id UUID NOT NULL REFERENCES public.user(id) ON DELETE CASCADE,
+    facility_id UUID NOT NULL REFERENCES public."user"(id) ON DELETE CASCADE,
     id_momicare_queue UUID REFERENCES community_health_center.momicare_queue(id) ON DELETE SET NULL, -- Relasi transisi dari persalinan ibu
-    id_patient UUID REFERENCES public.user(id) ON DELETE SET NULL, -- Akun anak jika terdaftar
+    id_patient UUID REFERENCES public."user"(id) ON DELETE SET NULL, -- Akun anak jika terdaftar
     nik VARCHAR(32) NOT NULL,
     nama_anak VARCHAR(128) NOT NULL,
     jenis_kelamin CHAR(1) NOT NULL CHECK (jenis_kelamin IN ('L', 'P')),
@@ -147,6 +196,7 @@ CREATE TABLE IF NOT EXISTS community_health_center.vitascale_anak_queue (
 
 CREATE INDEX IF NOT EXISTS idx_vitascale_anak_queue_facility ON community_health_center.vitascale_anak_queue(facility_id);
 CREATE INDEX IF NOT EXISTS idx_vitascale_anak_queue_momicare ON community_health_center.vitascale_anak_queue(id_momicare_queue);
+CREATE INDEX IF NOT EXISTS idx_vitascale_anak_queue_patient ON community_health_center.vitascale_anak_queue(id_patient);
 CREATE INDEX IF NOT EXISTS idx_vitascale_anak_queue_nik ON community_health_center.vitascale_anak_queue(nik);
 CREATE INDEX IF NOT EXISTS idx_vitascale_anak_queue_lifecycle ON community_health_center.vitascale_anak_queue(lifecycle);
 
@@ -154,7 +204,7 @@ CREATE INDEX IF NOT EXISTS idx_vitascale_anak_queue_lifecycle ON community_healt
 CREATE TABLE IF NOT EXISTS community_health_center.vitascale_anak_kunjungan (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     id_queue UUID NOT NULL REFERENCES community_health_center.vitascale_anak_queue(id) ON DELETE CASCADE,
-    id_patient UUID REFERENCES public.user(id) ON DELETE SET NULL,
+    id_patient UUID REFERENCES public."user"(id) ON DELETE SET NULL,
     visit_number VARCHAR(16) NOT NULL, -- e.g. 'Bulan-1', 'Bulan-6', 'Bulan-12'
     visit_date DATE NOT NULL DEFAULT CURRENT_DATE,
     posyandu_name VARCHAR(128) NOT NULL DEFAULT 'Posyandu Terpadu Puskesmas',
@@ -163,10 +213,11 @@ CREATE TABLE IF NOT EXISTS community_health_center.vitascale_anak_kunjungan (
     notes TEXT,
     previous_hash VARCHAR(64) NOT NULL, -- Genesis: 64 nol
     current_hash VARCHAR(64) NOT NULL,  -- SHA-256(previous_hash || id_queue || visit_number || visit_date || created_at)
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
 CREATE INDEX IF NOT EXISTS idx_vitascale_anak_kunjungan_queue ON community_health_center.vitascale_anak_kunjungan(id_queue);
+CREATE INDEX IF NOT EXISTS idx_vitascale_anak_kunjungan_patient ON community_health_center.vitascale_anak_kunjungan(id_patient);
 CREATE INDEX IF NOT EXISTS idx_vitascale_anak_kunjungan_hash ON community_health_center.vitascale_anak_kunjungan(current_hash);
 CREATE INDEX IF NOT EXISTS idx_vitascale_anak_kunjungan_date ON community_health_center.vitascale_anak_kunjungan(visit_date);
 
@@ -234,16 +285,21 @@ CREATE INDEX IF NOT EXISTS idx_vitascale_anak_reminder_status ON community_healt
 
 -- 3.1 Fungsi Hash Chain untuk MomiCare Kunjungan
 CREATE OR REPLACE FUNCTION community_health_center.fn_momicare_hash_chain()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
 DECLARE
     last_hash VARCHAR(64);
     genesis_hash CONSTANT VARCHAR(64) := '0000000000000000000000000000000000000000000000000000000000000000';
 BEGIN
+    NEW.created_at := COALESCE(NEW.created_at, clock_timestamp());
+
     -- Cari hash kunjungan terakhir pada antrian ibu hamil yang sama
-    SELECT current_hash INTO last_hash
-    FROM community_health_center.momicare_kunjungan
-    WHERE id_queue = NEW.id_queue
-    ORDER BY created_at DESC
+    SELECT k.current_hash INTO last_hash
+    FROM community_health_center.momicare_kunjungan k
+    WHERE k.id_queue = NEW.id_queue
+    ORDER BY k.created_at DESC, k.visit_date DESC, k.id DESC
     LIMIT 1;
 
     -- Jika belum ada kunjungan sebelumnya, gunakan genesis hash (64 nol)
@@ -255,12 +311,12 @@ BEGIN
 
     -- Hitung SHA-256 hash saat ini
     NEW.current_hash := encode(
-        digest(
-            NEW.previous_hash || 
-            NEW.id_queue::TEXT || 
-            NEW.visit_number || 
-            NEW.visit_date::TEXT || 
-            COALESCE(NEW.created_at, NOW())::TEXT,
+        extensions.digest(
+            NEW.previous_hash ||
+            NEW.id_queue::TEXT ||
+            NEW.visit_number ||
+            NEW.visit_date::TEXT ||
+            NEW.created_at::TEXT,
             'sha256'
         ),
         'hex'
@@ -268,7 +324,7 @@ BEGIN
 
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 DROP TRIGGER IF EXISTS trg_momicare_hash_chain ON community_health_center.momicare_kunjungan;
 CREATE TRIGGER trg_momicare_hash_chain
@@ -278,16 +334,21 @@ EXECUTE FUNCTION community_health_center.fn_momicare_hash_chain();
 
 -- 3.2 Fungsi Hash Chain untuk VitaScale Anak Kunjungan
 CREATE OR REPLACE FUNCTION community_health_center.fn_vitascale_anak_hash_chain()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
 DECLARE
     last_hash VARCHAR(64);
     genesis_hash CONSTANT VARCHAR(64) := '0000000000000000000000000000000000000000000000000000000000000000';
 BEGIN
+    NEW.created_at := COALESCE(NEW.created_at, clock_timestamp());
+
     -- Cari hash kunjungan terakhir pada antrian balita yang sama
-    SELECT current_hash INTO last_hash
-    FROM community_health_center.vitascale_anak_kunjungan
-    WHERE id_queue = NEW.id_queue
-    ORDER BY created_at DESC
+    SELECT k.current_hash INTO last_hash
+    FROM community_health_center.vitascale_anak_kunjungan k
+    WHERE k.id_queue = NEW.id_queue
+    ORDER BY k.created_at DESC, k.visit_date DESC, k.id DESC
     LIMIT 1;
 
     -- Jika belum ada kunjungan sebelumnya, gunakan genesis hash (64 nol)
@@ -299,12 +360,12 @@ BEGIN
 
     -- Hitung SHA-256 hash saat ini
     NEW.current_hash := encode(
-        digest(
-            NEW.previous_hash || 
-            NEW.id_queue::TEXT || 
-            NEW.visit_number || 
-            NEW.visit_date::TEXT || 
-            COALESCE(NEW.created_at, NOW())::TEXT,
+        extensions.digest(
+            NEW.previous_hash ||
+            NEW.id_queue::TEXT ||
+            NEW.visit_number ||
+            NEW.visit_date::TEXT ||
+            NEW.created_at::TEXT,
             'sha256'
         ),
         'hex'
@@ -312,7 +373,7 @@ BEGIN
 
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 DROP TRIGGER IF EXISTS trg_vitascale_anak_hash_chain ON community_health_center.vitascale_anak_kunjungan;
 CREATE TRIGGER trg_vitascale_anak_hash_chain
@@ -325,11 +386,14 @@ EXECUTE FUNCTION community_health_center.fn_vitascale_anak_hash_chain();
 -- ==============================================================================
 
 CREATE OR REPLACE FUNCTION community_health_center.fn_enforce_append_only()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
 BEGIN
     RAISE EXCEPTION 'REKAM MEDIS IMUTABEL: Tabel ini beroperasi dengan aturan Append-Only (ALL INSERT). Operasi UPDATE atau DELETE tidak diizinkan untuk menjamin keaslian audit trail rekam medis pasien.';
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 -- Pasang Trigger Penegak Immutability
 DROP TRIGGER IF EXISTS trg_immutability_momicare_kunjungan ON community_health_center.momicare_kunjungan;
@@ -379,7 +443,7 @@ ALTER TABLE community_health_center.vitascale_anak_pemeriksaan ENABLE ROW LEVEL 
 ALTER TABLE community_health_center.vitascale_anak_diagnosa ENABLE ROW LEVEL SECURITY;
 ALTER TABLE community_health_center.vitascale_anak_reminder ENABLE ROW LEVEL SECURITY;
 
--- Policy Akses Penuh untuk Service Role & Authenticated / Anon
+-- Bersihkan policy lama jika ada
 DO $$
 DECLARE
     tbl TEXT;
@@ -390,11 +454,374 @@ DECLARE
 BEGIN
     FOREACH tbl IN ARRAY tables LOOP
         EXECUTE format('DROP POLICY IF EXISTS "policy_all_access_%s" ON community_health_center.%I;', tbl, tbl);
-        EXECUTE format('CREATE POLICY "policy_all_access_%s" ON community_health_center.%I FOR ALL USING (true) WITH CHECK (true);', tbl, tbl);
     END LOOP;
 END $$;
 
--- Berikan izin manipulasi tabel ke anon, authenticated, dan service_role
-GRANT ALL ON ALL TABLES IN SCHEMA community_health_center TO anon, authenticated, service_role;
+-- 5.1 RLS momicare_queue
+DROP POLICY IF EXISTS "momicare_queue_scoped_select" ON community_health_center.momicare_queue;
+DROP POLICY IF EXISTS "momicare_queue_puskesmas_insert" ON community_health_center.momicare_queue;
+DROP POLICY IF EXISTS "momicare_queue_puskesmas_update" ON community_health_center.momicare_queue;
+DROP POLICY IF EXISTS "momicare_queue_puskesmas_delete" ON community_health_center.momicare_queue;
+
+CREATE POLICY "momicare_queue_scoped_select"
+  ON community_health_center.momicare_queue FOR SELECT TO anon, authenticated
+  USING (
+    (SELECT private.is_valid_public_health_center_user(facility_id))
+    OR (id_patient IS NOT NULL AND (SELECT private.is_existing_public_user(id_patient)))
+  );
+
+CREATE POLICY "momicare_queue_puskesmas_insert"
+  ON community_health_center.momicare_queue FOR INSERT TO anon, authenticated
+  WITH CHECK ((SELECT private.is_valid_public_health_center_user(facility_id)));
+
+CREATE POLICY "momicare_queue_puskesmas_update"
+  ON community_health_center.momicare_queue FOR UPDATE TO anon, authenticated
+  USING ((SELECT private.is_valid_public_health_center_user(facility_id)))
+  WITH CHECK ((SELECT private.is_valid_public_health_center_user(facility_id)));
+
+CREATE POLICY "momicare_queue_puskesmas_delete"
+  ON community_health_center.momicare_queue FOR DELETE TO anon, authenticated
+  USING ((SELECT private.is_valid_public_health_center_user(facility_id)));
+
+-- 5.2 RLS momicare_kunjungan (Append-Only: SELECT + INSERT)
+DROP POLICY IF EXISTS "momicare_kunjungan_scoped_select" ON community_health_center.momicare_kunjungan;
+DROP POLICY IF EXISTS "momicare_kunjungan_puskesmas_insert" ON community_health_center.momicare_kunjungan;
+
+CREATE POLICY "momicare_kunjungan_scoped_select"
+  ON community_health_center.momicare_kunjungan FOR SELECT TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM community_health_center.momicare_queue q
+      WHERE q.id = momicare_kunjungan.id_queue
+        AND (
+          (SELECT private.is_valid_public_health_center_user(q.facility_id))
+          OR (q.id_patient IS NOT NULL AND (SELECT private.is_existing_public_user(q.id_patient)))
+        )
+    )
+  );
+
+CREATE POLICY "momicare_kunjungan_puskesmas_insert"
+  ON community_health_center.momicare_kunjungan FOR INSERT TO anon, authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM community_health_center.momicare_queue q
+      WHERE q.id = momicare_kunjungan.id_queue
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+-- 5.3 RLS momicare_pemeriksaan & momicare_diagnosa (Append-Only: SELECT + INSERT)
+DROP POLICY IF EXISTS "momicare_pemeriksaan_scoped_select" ON community_health_center.momicare_pemeriksaan;
+DROP POLICY IF EXISTS "momicare_pemeriksaan_puskesmas_insert" ON community_health_center.momicare_pemeriksaan;
+
+CREATE POLICY "momicare_pemeriksaan_scoped_select"
+  ON community_health_center.momicare_pemeriksaan FOR SELECT TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1
+      FROM community_health_center.momicare_kunjungan k
+      JOIN community_health_center.momicare_queue q ON q.id = k.id_queue
+      WHERE k.id = momicare_pemeriksaan.id_kunjungan
+        AND (
+          (SELECT private.is_valid_public_health_center_user(q.facility_id))
+          OR (q.id_patient IS NOT NULL AND (SELECT private.is_existing_public_user(q.id_patient)))
+        )
+    )
+  );
+
+CREATE POLICY "momicare_pemeriksaan_puskesmas_insert"
+  ON community_health_center.momicare_pemeriksaan FOR INSERT TO anon, authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1
+      FROM community_health_center.momicare_kunjungan k
+      JOIN community_health_center.momicare_queue q ON q.id = k.id_queue
+      WHERE k.id = momicare_pemeriksaan.id_kunjungan
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+DROP POLICY IF EXISTS "momicare_diagnosa_scoped_select" ON community_health_center.momicare_diagnosa;
+DROP POLICY IF EXISTS "momicare_diagnosa_puskesmas_insert" ON community_health_center.momicare_diagnosa;
+
+CREATE POLICY "momicare_diagnosa_scoped_select"
+  ON community_health_center.momicare_diagnosa FOR SELECT TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1
+      FROM community_health_center.momicare_kunjungan k
+      JOIN community_health_center.momicare_queue q ON q.id = k.id_queue
+      WHERE k.id = momicare_diagnosa.id_kunjungan
+        AND (
+          (SELECT private.is_valid_public_health_center_user(q.facility_id))
+          OR (q.id_patient IS NOT NULL AND (SELECT private.is_existing_public_user(q.id_patient)))
+        )
+    )
+  );
+
+CREATE POLICY "momicare_diagnosa_puskesmas_insert"
+  ON community_health_center.momicare_diagnosa FOR INSERT TO anon, authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1
+      FROM community_health_center.momicare_kunjungan k
+      JOIN community_health_center.momicare_queue q ON q.id = k.id_queue
+      WHERE k.id = momicare_diagnosa.id_kunjungan
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+-- 5.4 RLS momicare_reminder
+DROP POLICY IF EXISTS "momicare_reminder_puskesmas_select" ON community_health_center.momicare_reminder;
+DROP POLICY IF EXISTS "momicare_reminder_puskesmas_insert" ON community_health_center.momicare_reminder;
+DROP POLICY IF EXISTS "momicare_reminder_puskesmas_update" ON community_health_center.momicare_reminder;
+DROP POLICY IF EXISTS "momicare_reminder_puskesmas_delete" ON community_health_center.momicare_reminder;
+
+CREATE POLICY "momicare_reminder_puskesmas_select"
+  ON community_health_center.momicare_reminder FOR SELECT TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM community_health_center.momicare_queue q
+      WHERE q.id = momicare_reminder.id_queue
+        AND (
+          (SELECT private.is_valid_public_health_center_user(q.facility_id))
+          OR (q.id_patient IS NOT NULL AND (SELECT private.is_existing_public_user(q.id_patient)))
+        )
+    )
+  );
+
+CREATE POLICY "momicare_reminder_puskesmas_insert"
+  ON community_health_center.momicare_reminder FOR INSERT TO anon, authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM community_health_center.momicare_queue q
+      WHERE q.id = momicare_reminder.id_queue
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+CREATE POLICY "momicare_reminder_puskesmas_update"
+  ON community_health_center.momicare_reminder FOR UPDATE TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM community_health_center.momicare_queue q
+      WHERE q.id = momicare_reminder.id_queue
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM community_health_center.momicare_queue q
+      WHERE q.id = momicare_reminder.id_queue
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+CREATE POLICY "momicare_reminder_puskesmas_delete"
+  ON community_health_center.momicare_reminder FOR DELETE TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM community_health_center.momicare_queue q
+      WHERE q.id = momicare_reminder.id_queue
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+-- 5.5 RLS vitascale_anak_queue
+DROP POLICY IF EXISTS "vitascale_anak_queue_scoped_select" ON community_health_center.vitascale_anak_queue;
+DROP POLICY IF EXISTS "vitascale_anak_queue_puskesmas_insert" ON community_health_center.vitascale_anak_queue;
+DROP POLICY IF EXISTS "vitascale_anak_queue_puskesmas_update" ON community_health_center.vitascale_anak_queue;
+DROP POLICY IF EXISTS "vitascale_anak_queue_puskesmas_delete" ON community_health_center.vitascale_anak_queue;
+
+CREATE POLICY "vitascale_anak_queue_scoped_select"
+  ON community_health_center.vitascale_anak_queue FOR SELECT TO anon, authenticated
+  USING (
+    (SELECT private.is_valid_public_health_center_user(facility_id))
+    OR (id_patient IS NOT NULL AND (SELECT private.is_existing_public_user(id_patient)))
+  );
+
+CREATE POLICY "vitascale_anak_queue_puskesmas_insert"
+  ON community_health_center.vitascale_anak_queue FOR INSERT TO anon, authenticated
+  WITH CHECK ((SELECT private.is_valid_public_health_center_user(facility_id)));
+
+CREATE POLICY "vitascale_anak_queue_puskesmas_update"
+  ON community_health_center.vitascale_anak_queue FOR UPDATE TO anon, authenticated
+  USING ((SELECT private.is_valid_public_health_center_user(facility_id)))
+  WITH CHECK ((SELECT private.is_valid_public_health_center_user(facility_id)));
+
+CREATE POLICY "vitascale_anak_queue_puskesmas_delete"
+  ON community_health_center.vitascale_anak_queue FOR DELETE TO anon, authenticated
+  USING ((SELECT private.is_valid_public_health_center_user(facility_id)));
+
+-- 5.6 RLS vitascale_anak_kunjungan (Append-Only: SELECT + INSERT)
+DROP POLICY IF EXISTS "vitascale_anak_kunjungan_scoped_select" ON community_health_center.vitascale_anak_kunjungan;
+DROP POLICY IF EXISTS "vitascale_anak_kunjungan_puskesmas_insert" ON community_health_center.vitascale_anak_kunjungan;
+
+CREATE POLICY "vitascale_anak_kunjungan_scoped_select"
+  ON community_health_center.vitascale_anak_kunjungan FOR SELECT TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM community_health_center.vitascale_anak_queue q
+      WHERE q.id = vitascale_anak_kunjungan.id_queue
+        AND (
+          (SELECT private.is_valid_public_health_center_user(q.facility_id))
+          OR (q.id_patient IS NOT NULL AND (SELECT private.is_existing_public_user(q.id_patient)))
+        )
+    )
+  );
+
+CREATE POLICY "vitascale_anak_kunjungan_puskesmas_insert"
+  ON community_health_center.vitascale_anak_kunjungan FOR INSERT TO anon, authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM community_health_center.vitascale_anak_queue q
+      WHERE q.id = vitascale_anak_kunjungan.id_queue
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+-- 5.7 RLS vitascale_anak_pemeriksaan & vitascale_anak_diagnosa (Append-Only: SELECT + INSERT)
+DROP POLICY IF EXISTS "vitascale_anak_pemeriksaan_scoped_select" ON community_health_center.vitascale_anak_pemeriksaan;
+DROP POLICY IF EXISTS "vitascale_anak_pemeriksaan_puskesmas_insert" ON community_health_center.vitascale_anak_pemeriksaan;
+
+CREATE POLICY "vitascale_anak_pemeriksaan_scoped_select"
+  ON community_health_center.vitascale_anak_pemeriksaan FOR SELECT TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1
+      FROM community_health_center.vitascale_anak_kunjungan k
+      JOIN community_health_center.vitascale_anak_queue q ON q.id = k.id_queue
+      WHERE k.id = vitascale_anak_pemeriksaan.id_kunjungan
+        AND (
+          (SELECT private.is_valid_public_health_center_user(q.facility_id))
+          OR (q.id_patient IS NOT NULL AND (SELECT private.is_existing_public_user(q.id_patient)))
+        )
+    )
+  );
+
+CREATE POLICY "vitascale_anak_pemeriksaan_puskesmas_insert"
+  ON community_health_center.vitascale_anak_pemeriksaan FOR INSERT TO anon, authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1
+      FROM community_health_center.vitascale_anak_kunjungan k
+      JOIN community_health_center.vitascale_anak_queue q ON q.id = k.id_queue
+      WHERE k.id = vitascale_anak_pemeriksaan.id_kunjungan
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+DROP POLICY IF EXISTS "vitascale_anak_diagnosa_scoped_select" ON community_health_center.vitascale_anak_diagnosa;
+DROP POLICY IF EXISTS "vitascale_anak_diagnosa_puskesmas_insert" ON community_health_center.vitascale_anak_diagnosa;
+
+CREATE POLICY "vitascale_anak_diagnosa_scoped_select"
+  ON community_health_center.vitascale_anak_diagnosa FOR SELECT TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1
+      FROM community_health_center.vitascale_anak_kunjungan k
+      JOIN community_health_center.vitascale_anak_queue q ON q.id = k.id_queue
+      WHERE k.id = vitascale_anak_diagnosa.id_kunjungan
+        AND (
+          (SELECT private.is_valid_public_health_center_user(q.facility_id))
+          OR (q.id_patient IS NOT NULL AND (SELECT private.is_existing_public_user(q.id_patient)))
+        )
+    )
+  );
+
+CREATE POLICY "vitascale_anak_diagnosa_puskesmas_insert"
+  ON community_health_center.vitascale_anak_diagnosa FOR INSERT TO anon, authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1
+      FROM community_health_center.vitascale_anak_kunjungan k
+      JOIN community_health_center.vitascale_anak_queue q ON q.id = k.id_queue
+      WHERE k.id = vitascale_anak_diagnosa.id_kunjungan
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+-- 5.8 RLS vitascale_anak_reminder
+DROP POLICY IF EXISTS "vitascale_anak_reminder_puskesmas_select" ON community_health_center.vitascale_anak_reminder;
+DROP POLICY IF EXISTS "vitascale_anak_reminder_puskesmas_insert" ON community_health_center.vitascale_anak_reminder;
+DROP POLICY IF EXISTS "vitascale_anak_reminder_puskesmas_update" ON community_health_center.vitascale_anak_reminder;
+DROP POLICY IF EXISTS "vitascale_anak_reminder_puskesmas_delete" ON community_health_center.vitascale_anak_reminder;
+
+CREATE POLICY "vitascale_anak_reminder_puskesmas_select"
+  ON community_health_center.vitascale_anak_reminder FOR SELECT TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM community_health_center.vitascale_anak_queue q
+      WHERE q.id = vitascale_anak_reminder.id_queue
+        AND (
+          (SELECT private.is_valid_public_health_center_user(q.facility_id))
+          OR (q.id_patient IS NOT NULL AND (SELECT private.is_existing_public_user(q.id_patient)))
+        )
+    )
+  );
+
+CREATE POLICY "vitascale_anak_reminder_puskesmas_insert"
+  ON community_health_center.vitascale_anak_reminder FOR INSERT TO anon, authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM community_health_center.vitascale_anak_queue q
+      WHERE q.id = vitascale_anak_reminder.id_queue
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+CREATE POLICY "vitascale_anak_reminder_puskesmas_update"
+  ON community_health_center.vitascale_anak_reminder FOR UPDATE TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM community_health_center.vitascale_anak_queue q
+      WHERE q.id = vitascale_anak_reminder.id_queue
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM community_health_center.vitascale_anak_queue q
+      WHERE q.id = vitascale_anak_reminder.id_queue
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+CREATE POLICY "vitascale_anak_reminder_puskesmas_delete"
+  ON community_health_center.vitascale_anak_reminder FOR DELETE TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM community_health_center.vitascale_anak_queue q
+      WHERE q.id = vitascale_anak_reminder.id_queue
+        AND (SELECT private.is_valid_public_health_center_user(q.facility_id))
+    )
+  );
+
+-- 5.9 Hak Akses Minimal sesuai Prinsip Append-Only
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+    community_health_center.momicare_queue,
+    community_health_center.momicare_reminder,
+    community_health_center.vitascale_anak_queue,
+    community_health_center.vitascale_anak_reminder
+TO anon, authenticated, service_role;
+
+GRANT SELECT, INSERT ON TABLE
+    community_health_center.momicare_kunjungan,
+    community_health_center.momicare_pemeriksaan,
+    community_health_center.momicare_diagnosa,
+    community_health_center.vitascale_anak_kunjungan,
+    community_health_center.vitascale_anak_pemeriksaan,
+    community_health_center.vitascale_anak_diagnosa
+TO anon, authenticated;
+
+GRANT ALL ON TABLE
+    community_health_center.momicare_kunjungan,
+    community_health_center.momicare_pemeriksaan,
+    community_health_center.momicare_diagnosa,
+    community_health_center.vitascale_anak_kunjungan,
+    community_health_center.vitascale_anak_pemeriksaan,
+    community_health_center.vitascale_anak_diagnosa
+TO service_role;
+
 GRANT ALL ON ALL ROUTINES IN SCHEMA community_health_center TO anon, authenticated, service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA community_health_center TO anon, authenticated, service_role;

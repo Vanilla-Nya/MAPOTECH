@@ -616,7 +616,7 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
                       children: [
                         Text(
                           isPonkesdesUser
-                              ? 'JEJARING DLC BUMIL: $currentUserName ➔ PUSKESMAS SUMBER WRINGIN'
+                              ? 'JEJARING MOMICARE: $currentUserName ➔ PUSKESMAS SUMBER WRINGIN'
                               : 'MONITORING TERPADU ANC PUSKESMAS & PONKESDES SUMBER WRINGIN',
                           style: GoogleFonts.outfit(
                             fontSize: 11,
@@ -694,7 +694,7 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
                             borderRadius: BorderRadius.circular(100),
                           ),
                           child: Text(
-                            'DLC INOVASI KIA - PUSKESMAS',
+                            'DLC MOMICARE - PUSKESMAS',
                             style: GoogleFonts.outfit(
                               fontSize: 7,
                               fontWeight: FontWeight.w900,
@@ -711,7 +711,7 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Modul Pantauan Ibu Hamil (ANC)',
+                      'MomiCare • Pantauan Ibu Hamil (ANC)',
                       style: GoogleFonts.outfit(fontSize: 20, fontWeight: FontWeight.w900, color: textColor),
                     ),
                     Text(

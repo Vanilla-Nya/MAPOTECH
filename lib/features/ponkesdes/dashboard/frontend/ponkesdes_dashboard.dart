@@ -156,7 +156,7 @@ class _PonkesdesDashboardState extends ConsumerState<PonkesdesDashboard> {
 
         const SizedBox(height: 16),
 
-        // Quick Actions Banner (DLC Bumil & Posyandu)
+        // Quick Actions Banner (MomiCare & VitaScale)
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -175,7 +175,7 @@ class _PonkesdesDashboardState extends ConsumerState<PonkesdesDashboard> {
                         const Icon(Icons.flash_on_rounded, size: 18, color: Color(0xFF27AE60)),
                         const SizedBox(width: 6),
                         Text(
-                          isEn ? 'QUICK ACTIONS: MATERNAL & PUSKESMAS DLC' : 'MENU CEPAT DLC BUMIL & PUSKESMAS',
+                          isEn ? 'QUICK ACTIONS: MOMICARE & PUSKESMAS DLC' : 'MENU CEPAT DLC MOMICARE & PUSKESMAS',
                           style: GoogleFonts.outfit(fontSize: 11, fontWeight: FontWeight.w900, color: textColor),
                         ),
                       ],
@@ -204,7 +204,7 @@ class _PonkesdesDashboardState extends ConsumerState<PonkesdesDashboard> {
                     onPressed: () => widget.onNavigate?.call('dlc_pantauan_ibu_hamil'),
                     icon: const Icon(Icons.pregnant_woman_rounded, size: 16),
                     label: Text(
-                      isEn ? 'Maternal Care ($totalBumil)' : 'Pantauan Bumil ($totalBumil)',
+                      isEn ? 'MomiCare ($totalBumil)' : 'MomiCare Bumil ($totalBumil)',
                       style: GoogleFonts.outfit(fontSize: 11, fontWeight: FontWeight.bold),
                     ),
                   ),

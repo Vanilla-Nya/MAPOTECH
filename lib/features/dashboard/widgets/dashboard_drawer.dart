@@ -225,14 +225,14 @@ List<DrawerMenuItem> getMenuItemsForRole(
         label: isEn ? 'Maternal Monitoring' : 'Pantauan Ibu Hamil',
         icon: Icons.pregnant_woman_rounded,
         clusters: const ['all', 'custom_menu', 'cluster_2'],
-        badgeText: 'DLC KIA',
+        badgeText: 'MOMICARE',
       ),
       DrawerMenuItem(
         id: 'dlc_form_ibu_hamil',
         label: isEn ? 'Maternal Exam Form' : 'Form Pemeriksaan Ibu Hamil',
         icon: Icons.assignment_rounded,
         clusters: const ['all', 'custom_menu', 'cluster_2'],
-        badgeText: 'DLC KIA',
+        badgeText: 'MOMICARE',
       ),
       DrawerMenuItem(
         id: 'obat',
@@ -296,13 +296,13 @@ List<DrawerMenuItem> getMenuItemsForRole(
       ),
       DrawerMenuItem(
         id: 'dlc_pantauan_ibu_hamil',
-        label: isEn ? 'Maternal Care Monitoring' : 'Pantauan Ibu Hamil',
+        label: isEn ? 'MomiCare Maternal Care' : 'MomiCare Pantauan Bumil',
         icon: Icons.pregnant_woman_rounded,
-        badgeText: 'DLC BUMIL',
+        badgeText: 'MOMICARE',
       ),
       DrawerMenuItem(
         id: 'dlc_form_ibu_hamil',
-        label: isEn ? 'Maternal Exam Form' : 'Form Pemeriksaan Ibu Hamil',
+        label: isEn ? 'MomiCare ANC 10T Form' : 'Form Ibu Hamil (MomiCare)',
         icon: Icons.assignment_rounded,
         badgeText: 'ANC 10T',
       ),
@@ -1201,11 +1201,13 @@ class _FullScreenDrawerOverlayState
         _selectedClusterFilter == 'custom_menu') {
       List<Map<String, dynamic>> allDlcItems = [
         {
-          'title': isEn ? 'Maternal Care Monitoring' : 'Pantauan Ibu Hamil',
+          'title': isEn
+              ? 'Maternal Monitoring (MomiCare)'
+              : 'Pantauan Ibu Hamil (MomiCare)',
           'icon': Icons.pregnant_woman_rounded,
           'id': 'dlc_pantauan_ibu_hamil',
           'color': const Color(0xFFE91E63),
-          'badge': 'DLC KIA 1',
+          'badge': 'MOMICARE 1',
           'category': 'kia_dlc',
           'onTap': () {
             widget.onMenuSelected('dlc_pantauan_ibu_hamil');
@@ -1217,7 +1219,7 @@ class _FullScreenDrawerOverlayState
           'icon': Icons.assignment_rounded,
           'id': 'dlc_form_ibu_hamil',
           'color': const Color(0xFFEC407A),
-          'badge': 'DLC KIA 2',
+          'badge': 'MOMICARE 2',
           'category': 'kia_dlc',
           'onTap': () {
             widget.onMenuSelected('dlc_form_ibu_hamil');
@@ -1441,10 +1443,12 @@ class _FullScreenDrawerOverlayState
       }
 
       if (_searchQuery.isNotEmpty) {
+        final queryLower = _searchQuery.toLowerCase();
         rawItems = rawItems
             .where(
               (item) =>
-                  item.label.toLowerCase().contains(_searchQuery.toLowerCase()),
+                  item.label.toLowerCase().contains(queryLower) ||
+                  (item.badgeText?.toLowerCase().contains(queryLower) ?? false),
             )
             .toList();
       }
@@ -1949,8 +1953,8 @@ class _FullScreenDrawerOverlayState
                   _buildDlcSubFilterChip(
                     'kia_dlc',
                     isEn
-                        ? 'Maternal & Child (KIA)'
-                        : 'Kesehatan Ibu & Anak (KIA)',
+                        ? 'MomiCare (Maternal & KIA)'
+                        : 'MomiCare (Ibu Hamil & KIA)',
                     Icons.pregnant_woman_rounded,
                   ),
                   const SizedBox(width: 8),
