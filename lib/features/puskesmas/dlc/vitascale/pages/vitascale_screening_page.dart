@@ -69,6 +69,9 @@ class _VitaScaleScreeningPageState
   final TextEditingController _heightController = TextEditingController(
     text: '85.0',
   );
+  final TextEditingController _lilaController = TextEditingController(
+    text: '14.5',
+  );
   int _selectedGender = 0; // 0 = Laki-laki, 1 = Perempuan
   double _ageMonths = 24.0;
   DateTime? _selectedBirthDate;
@@ -101,6 +104,8 @@ class _VitaScaleScreeningPageState
   VitaScaleReasoningResult? _reasoningResult;
   int _activeReasoningTab = 0;
   int _reasoningPromptCount = 0;
+  int _reasoningCooldownSeconds = 0;
+  Timer? _reasoningCooldownTimer;
 
   PcvCalibration? _pcvCalibration;
   double? _pcvLengthCm;
@@ -272,6 +277,7 @@ class _VitaScaleScreeningPageState
         _weightController.text = '12.0';
         _heightController.text = '88.0';
       }
+      _lilaController.text = '14.5';
     });
   }
 
@@ -474,6 +480,7 @@ class _VitaScaleScreeningPageState
     });
     _mqttTelemetrySub?.cancel();
     _mqttStatusSub?.cancel();
+    _reasoningCooldownTimer?.cancel();
     _notesController.dispose();
     _topSearchController.dispose();
     _nameController.dispose();
@@ -481,6 +488,7 @@ class _VitaScaleScreeningPageState
     _ageController.dispose();
     _weightController.dispose();
     _heightController.dispose();
+    _lilaController.dispose();
     super.dispose();
   }
 
@@ -2382,6 +2390,7 @@ class _VitaScaleScreeningPageState
     required double usia,
     required double bb,
     required double tb,
+    double lila = 14.5,
     String? caraUkur,
   }) {
     setState(() {
@@ -2392,6 +2401,7 @@ class _VitaScaleScreeningPageState
       _ageController.text = usia.toStringAsFixed(0);
       _weightController.text = bb.toStringAsFixed(1);
       _heightController.text = tb.toStringAsFixed(1);
+      _lilaController.text = lila.toStringAsFixed(1);
       _setMeasurementMethod(caraUkur ?? (usia < 24 ? 'PB' : 'TB'));
       if (_activeTab == 1) _clearIotCapture();
       _satuSehatSyncResult = null;
@@ -2401,7 +2411,7 @@ class _VitaScaleScreeningPageState
 
     CustomSnackbar.info(
       context,
-      'Data preset "$label" telah dimuat: JK ${jk == 0 ? "L" : "P"}, Usia $usia bln, BB $bb kg, TB $tb cm.',
+      'Data preset "$label" telah dimuat: JK ${jk == 0 ? "L" : "P"}, Usia $usia bln, BB $bb kg, TB $tb cm, LiLA $lila cm.',
       title: 'Preset Uji Dimuat',
     );
   }
@@ -2409,6 +2419,25 @@ class _VitaScaleScreeningPageState
   // ===========================================================================
   // HELPER BUKU KIA 2024 & SATUSEHAT
   // ===========================================================================
+  Color _getLilaColor(double? val) {
+    if (val == null) return Colors.grey;
+    if (val < 11.5) {
+      return const Color(0xFFE74C3C); // Merah - Gizi Buruk / Wasting Akut
+    }
+    if (val <= 12.5) {
+      return const Color(0xFFE67E22); // Kuning - Risiko Gizi Kurang
+    }
+    return const Color(0xFF27AE60); // Hijau - Pita Normal
+  }
+
+  String _getLilaStatusText(double? val) {
+    if (val == null) return 'Belum Diukur';
+    if (val < 11.5) {
+      return 'Merah (<11.5 cm) • Indikasi Gizi Buruk / Wasting Akut';
+    }
+    if (val <= 12.5) return 'Kuning (11.5-12.5 cm) • Risiko Gizi Kurang';
+    return 'Hijau (>12.5 cm) • Status Gizi Normal';
+  }
   SatuSehatService _getSatuSehatService() {
     final state = ref.read(landingPageProvider);
     return SatuSehatService(
@@ -2519,6 +2548,7 @@ class _VitaScaleScreeningPageState
         ? 'Balita Sasaran'
         : _nameController.text.trim();
     final isRecumbent = _measurementMethod == 'PB';
+    final lila = double.tryParse(_lilaController.text.trim());
 
     // Tentukan diagnosis ICD-10 berdasar hasil MLP / Buku KIA
     String diagCode = 'Z00.1';
@@ -2549,7 +2579,7 @@ class _VitaScaleScreeningPageState
               'encounter_id': encounterUuid,
               'patient_id': patientId,
               'synced_at': DateTime.now().toIso8601String(),
-              'observations_count': 2,
+              'observations_count': 2 + (lila != null && lila > 0 ? 1 : 0),
               'diagnosis_code': diagCode,
               'diagnosis_desc': diagDesc,
             };
@@ -2584,6 +2614,7 @@ class _VitaScaleScreeningPageState
         weightKg: bb,
         heightCm: tb,
         isRecumbent: isRecumbent,
+        lilaCm: lila,
         diagnosisCode: diagCode,
         diagnosisDesc: diagDesc,
       );
@@ -2709,6 +2740,17 @@ class _VitaScaleScreeningPageState
         'field': 'Tinggi/Panjang Badan',
         'message': 'Tinggi/Panjang Badan Belum Diisi',
         'isError': true, // 🔴 Red
+      });
+    }
+
+    final lila = double.tryParse(_lilaController.text.trim());
+    if (lila == null || lila <= 0) {
+      issues.add({
+        'step': 2,
+        'stepName': '2. Antropometri',
+        'field': 'LiLA Balita',
+        'message': 'Pengukuran LiLA Belum Diisi',
+        'isError': false, // 🟡 Yellow Opsional
       });
     }
 
@@ -3024,6 +3066,14 @@ class _VitaScaleScreeningPageState
                     textColor,
                   ),
                   _buildReviewRow(
+                    'LiLA (Lingkar Lengan Atas)',
+                    _lilaController.text.trim().isNotEmpty
+                        ? '${_lilaController.text.trim()} cm'
+                        : '-',
+                    subtitleColor,
+                    textColor,
+                  ),
+                  _buildReviewRow(
                     'Vitamin A / Obat Cacing',
                     '${_receivedVitA ? "Ya" : "Tidak"} / '
                         '${_ageMonths < 12 ? "Belum usia target" : (_receivedDeworming ? "Ya" : "Tidak")}',
@@ -3159,6 +3209,7 @@ class _VitaScaleScreeningPageState
     final nik = _nikController.text.trim();
     final bb = double.tryParse(_weightController.text.trim()) ?? 10.0;
     final tb = double.tryParse(_heightController.text.trim()) ?? 80.0;
+    final lila = double.tryParse(_lilaController.text.trim());
     final genderCode = _selectedGender == 0 ? 'L' : 'P';
     final effectiveBirthDate = (_isAutoAgeFromBirthDate && _selectedBirthDate != null)
         ? _selectedBirthDate!
@@ -3254,6 +3305,7 @@ class _VitaScaleScreeningPageState
       beratBadanKg: bb,
       panjangTinggiCm: tb,
       metodeUkur: _measurementMethod,
+      lilaCm: lila,
       statusGizi: _smartGrowthResult?.kategoriGiziBbtb ?? 'Gizi Baik',
       statusStunting: _smartGrowthResult?.kategoriStuntingTbu ?? 'Normal',
       dapatVitA: _receivedVitA,
@@ -3287,6 +3339,9 @@ class _VitaScaleScreeningPageState
     _mlpFailed = false;
     _smartGrowthResult = null;
     _reasoningResult = null;
+    _reasoningPromptCount = 0;
+    _reasoningCooldownTimer?.cancel();
+    _reasoningCooldownSeconds = 0;
   }
 
   void _goToFormStep(int step) {
@@ -3351,7 +3406,29 @@ class _VitaScaleScreeningPageState
     if (!inputStillCurrent && _formStep == 3) _runMlpClassification();
   }
 
+  void _startReasoningCooldown([int seconds = 10]) {
+    _reasoningCooldownTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _reasoningCooldownSeconds = seconds);
+    _reasoningCooldownTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (timer) {
+        if (!mounted) {
+          timer.cancel();
+          return;
+        }
+        if (_reasoningCooldownSeconds <= 1) {
+          timer.cancel();
+          setState(() => _reasoningCooldownSeconds = 0);
+        } else {
+          setState(() => _reasoningCooldownSeconds--);
+        }
+      },
+    );
+  }
+
   Future<void> _runReasoningOnly() async {
+    if (_isLoadingReasoning || _reasoningCooldownSeconds > 0) return;
     final bb = double.tryParse(_weightController.text.trim());
     final tb = double.tryParse(_heightController.text.trim());
 
@@ -3377,8 +3454,10 @@ class _VitaScaleScreeningPageState
   ) async {
     setState(() => _isLoadingReasoning = true);
 
+    final lila = double.tryParse(_lilaController.text.trim());
 
     try {
+      final isRePrompt = _reasoningPromptCount > 0;
       final reasoning = await VitaScaleReasoningService.generateReasoning(
         childName: _nameController.text.trim().isEmpty
             ? 'Balita Sasaran'
@@ -3388,12 +3467,14 @@ class _VitaScaleScreeningPageState
         weightKg: bb,
         heightCm: tb,
         mlpResult: mlpResult,
+        lilaCm: lila,
         measurementMethod: _measurementMethod == 'PB'
             ? 'PB Telentang (Infantometer - Buku KIA)'
             : 'TB Berdiri (Stadiometer - Buku KIA)',
         receivedVitA: _receivedVitA,
         receivedDeworming: _ageMonths >= 12 ? _receivedDeworming : null,
         language: ref.read(appLanguageProvider),
+        forceRefresh: isRePrompt,
       );
 
       if (mounted) {
@@ -3403,6 +3484,7 @@ class _VitaScaleScreeningPageState
           _reasoningResult = reasoning;
           _reasoningPromptCount++;
         });
+        _startReasoningCooldown(10);
 
         if (_reasoningPromptCount > 1) {
           CustomSnackbar.success(
@@ -3423,6 +3505,15 @@ class _VitaScaleScreeningPageState
   // MODAL PERINGATAN RE-PROMPT AI (PROMPT ULANG KE-2+)
   // ===========================================================================
   void _confirmRePromptDialog({VoidCallback? onConfirm}) {
+    if (_isLoadingReasoning) return;
+    if (_reasoningCooldownSeconds > 0) {
+      CustomSnackbar.warning(
+        context,
+        'Jeda cooldown anti-limit aktif. Tunggu $_reasoningCooldownSeconds detik lagi untuk prompt ulang.',
+        title: 'Cooldown 10 Detik',
+      );
+      return;
+    }
     final notifier = ref.read(landingPageProvider.notifier);
     final cardBgColor = notifier.getCardColor();
     final borderColor = notifier.getBorderColor();
@@ -3505,7 +3596,7 @@ class _VitaScaleScreeningPageState
               ),
               const SizedBox(height: 12),
               Text(
-                'Apakah Anda yakin ingin melakukan prompt / inferensi ulang AI (Gemini 2.5 Flash & Keras MLP)?',
+                'Apakah Anda yakin ingin melakukan prompt / inferensi ulang AI (Gemini 3.6 Flash & Keras MLP)?',
                 style: GoogleFonts.outfit(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -3821,6 +3912,7 @@ class _VitaScaleScreeningPageState
 
     final bb = _weightController.text;
     final tb = _heightController.text;
+    final lila = _lilaController.text.trim();
     final name = _nameController.text;
     final age = _ageMonths.toStringAsFixed(0);
     final gender = _selectedGender == 0 ? 'Laki-laki' : 'Perempuan';
@@ -3849,6 +3941,7 @@ Usia           : $age Bulan
 Cara Pengukuran: $caraUkur
 Berat Badan    : $bb kg (LOINC: 29463-7)
 Panjang/Tinggi : $tb cm (LOINC: ${_measurementMethod == 'PB' ? '8306-3' : '8302-2'})
+LiLA           : ${lila.isNotEmpty ? '$lila cm (LOINC: 56072-2 - ${_getLilaStatusText(double.tryParse(lila))})' : '-'}
 Vitamin A      : ${_receivedVitA ? 'Sudah Diberikan' : 'Belum'}
 Obat Cacing    : ${_ageMonths >= 12 ? (_receivedDeworming ? 'Sudah Diberikan' : 'Belum') : 'Belum Usia Target (≥ 12 Bln)'}
 
@@ -6013,6 +6106,7 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                   usia: 24,
                   bb: 11.5,
                   tb: 85.0,
+                  lila: 14.5,
                   caraUkur: 'TB',
 
                 ),
@@ -6025,6 +6119,7 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                   usia: 24,
                   bb: 9.2,
                   tb: 76.0,
+                  lila: 12.0,
                   caraUkur: 'TB',
 
                 ),
@@ -6037,6 +6132,7 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                   usia: 18,
                   bb: 6.8,
                   tb: 78.0,
+                  lila: 11.2,
                   caraUkur: 'PB',
 
                 ),
@@ -6049,6 +6145,7 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                   usia: 8,
                   bb: 8.2,
                   tb: 70.0,
+                  lila: 14.0,
                   caraUkur: 'PB',
 
                 ),
@@ -6821,7 +6918,121 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
 
             const SizedBox(height: 16),
 
-            // Baris 2: Suplementasi Buku KIA 2024
+            // Baris 2: Lingkar Lengan Atas (LiLA - Buku KIA 2024)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      isEn ? 'MUAC / LiLA (cm)' : 'LiLA - Lingkar Lengan Atas (cm)',
+                      style: GoogleFonts.outfit(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: text,
+                      ),
+                    ),
+                    Text(
+                      'LOINC: 56072-2',
+                      style: GoogleFonts.outfit(
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF009688),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    _buildStepperBtn(Icons.remove, () {
+                      final current =
+                          double.tryParse(_lilaController.text.trim()) ?? 14.5;
+                      if (current > 5.0) {
+                        setState(() {
+                          _lilaController.text = (current - 0.1)
+                              .toStringAsFixed(1);
+                          _reasoningResult = null;
+                          _reasoningPromptCount = 0;
+                        });
+                      }
+                    }),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: CustomTextField(
+                        label: '',
+                        hintText: 'Contoh: 14.5',
+                        controller: _lilaController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        onChanged: (val) => setState(() {
+                          _reasoningResult = null;
+                          _reasoningPromptCount = 0;
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _buildStepperBtn(Icons.add, () {
+                      final current =
+                          double.tryParse(_lilaController.text.trim()) ?? 14.5;
+                      setState(() {
+                        _lilaController.text = (current + 0.1)
+                            .toStringAsFixed(1);
+                        _reasoningResult = null;
+                        _reasoningPromptCount = 0;
+                      });
+                    }),
+                  ],
+                ),
+                Builder(
+                  builder: (context) {
+                    final val = double.tryParse(_lilaController.text.trim());
+                    final color = _getLilaColor(val);
+                    final status = _getLilaStatusText(val);
+                    return Container(
+                      margin: const EdgeInsets.only(top: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: color.withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.straighten_rounded,
+                            size: 14,
+                            color: color,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Pita LiLA Buku KIA 2024: $status',
+                              style: GoogleFonts.outfit(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: color,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 16),
+
+            // Baris 3: Suplementasi Buku KIA 2024
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -7350,8 +7561,8 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                         ),
                         Text(
                           isEn
-                              ? 'Keras MLP automatic classification & Gemini 2.5 Flash clinical reasoning for stunting detection and nutritional intervention.'
-                              : 'Klasifikasi otomatis Machine Learning Keras MLP & Penalaran Klinis Gemini 2.5 Flash untuk deteksi stunting dan intervensi gizi.',
+                              ? 'Keras MLP automatic classification & Gemini 3.6 Flash clinical reasoning for stunting detection and nutritional intervention.'
+                              : 'Klasifikasi otomatis Machine Learning Keras MLP & Penalaran Klinis Gemini 3.6 Flash untuk deteksi stunting dan intervensi gizi.',
                           style: GoogleFonts.outfit(fontSize: 10.5, color: sub),
                         ),
                       ],
@@ -7363,6 +7574,10 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                       CustomButton(
                         text: _isLoadingReasoning
                             ? (isEn ? 'Processing...' : 'Memproses...')
+                            : _reasoningCooldownSeconds > 0
+                            ? (isEn
+                                  ? 'Wait ${_reasoningCooldownSeconds}s'
+                                  : 'Jeda ${_reasoningCooldownSeconds}d')
                             : (isEn
                                   ? 'Re-Prompt AI (${_reasoningPromptCount}x)'
                                   : 'Prompt Ulang AI (${_reasoningPromptCount}x)'),
@@ -7371,7 +7586,9 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                         primaryColor: const Color(0xFF1ABC9C),
                         isSecondary: true,
                         onPressed:
-                            (_isLoadingClassification || _isLoadingReasoning)
+                            (_isLoadingClassification ||
+                                _isLoadingReasoning ||
+                                _reasoningCooldownSeconds > 0)
                             ? null
                             : () => _confirmRePromptDialog(),
                       ),
@@ -7528,8 +7745,8 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                                   children: [
                                     Text(
                                       isEn
-                                          ? 'Clinical AI Reasoning (Gemini 2.5 Flash)'
-                                          : 'Penalaran Klinis AI (Gemini 2.5 Flash)',
+                                          ? 'Clinical AI Reasoning (Gemini 3.6 Flash)'
+                                          : 'Penalaran Klinis AI (Gemini 3.6 Flash)',
                                       style: GoogleFonts.outfit(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w900,
@@ -7584,6 +7801,11 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                         children: [
                           _buildMiniBadge('Berat Badan', '$bb kg'),
                           _buildMiniBadge('Tinggi Badan', '$tb cm'),
+                          if (_lilaController.text.trim().isNotEmpty)
+                            _buildMiniBadge(
+                              'LiLA',
+                              '${_lilaController.text.trim()} cm',
+                            ),
                           _buildMiniBadge(
                             'Usia',
                             '${_ageMonths.toInt()} Bulan',
@@ -7609,8 +7831,8 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                             flex: 3,
                             child: CustomButton(
                               text: isEn
-                                  ? 'Run Clinical AI Reasoning (Gemini 2.5 Flash) ➔'
-                                  : 'Jalankan Penalaran Klinis AI (Gemini 2.5 Flash) ➔',
+                                  ? 'Run Clinical AI Reasoning (Gemini 3.6 Flash) ➔'
+                                  : 'Jalankan Penalaran Klinis AI (Gemini 3.6 Flash) ➔',
                               icon: Icons.psychology_rounded,
                               height: 46,
                               primaryColor: const Color(0xFF1ABC9C),
@@ -7639,8 +7861,8 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
               else if (_isLoadingReasoning) ...[
                 _buildProgressBarLoadingCard(
                   title: isEn
-                      ? 'Clinical Reasoning Engine Working (Gemini 2.5 Flash)...'
-                      : 'Clinical Reasoning Engine Sedang Bekerja (Gemini 2.5 Flash)...',
+                      ? 'Clinical Reasoning Engine Working (Gemini 3.6 Flash)...'
+                      : 'Clinical Reasoning Engine Sedang Bekerja (Gemini 3.6 Flash)...',
                   subtitle: isEn
                       ? 'Structuring pediatric chain-of-thought, clinical risk factors, and KIA nutrition intervention plan.'
                       : 'Menyusun alur berpikir medis (Chain of Thought), faktor risiko klinis, rekomendasi gizi PMT & protokol rujukan Buku KIA 2024.',
@@ -7652,12 +7874,12 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                   steps: isEn
                       ? [
                           'Child Anthropometric Data',
-                          'Gemini 2.5 Flash Reasoning',
+                          'Gemini 3.6 Flash Reasoning',
                           'KIA Nutritional Action Plan',
                         ]
                       : [
                           'Data Antropometri Balita',
-                          'Penalaran Gemini 2.5 Flash',
+                          'Penalaran Gemini 3.6 Flash',
                           'Rekomendasi Intervensi Gizi KIA',
                         ],
                   activeStepIndex: 1,
@@ -7709,16 +7931,24 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                             vertical: 6,
                           ),
                         ),
-                        onPressed: () => _confirmRePromptDialog(),
+                        onPressed:
+                            (_isLoadingReasoning ||
+                                _reasoningCooldownSeconds > 0)
+                            ? null
+                            : () => _confirmRePromptDialog(),
                         icon: const Icon(
                           Icons.refresh_rounded,
                           size: 14,
                           color: Color(0xFF27AE60),
                         ),
                         label: Text(
-                          isEn
-                              ? 'Re-Prompt (${_reasoningPromptCount}x)'
-                              : 'Prompt Ulang (${_reasoningPromptCount}x)',
+                          _reasoningCooldownSeconds > 0
+                              ? (isEn
+                                    ? 'Wait ${_reasoningCooldownSeconds}s'
+                                    : 'Jeda ${_reasoningCooldownSeconds}d')
+                              : (isEn
+                                    ? 'Re-Prompt (${_reasoningPromptCount}x)'
+                                    : 'Prompt Ulang (${_reasoningPromptCount}x)'),
                           style: GoogleFonts.outfit(
                             fontSize: 10,
                             fontWeight: FontWeight.bold,
@@ -7889,6 +8119,12 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                       '$tb cm',
                       'LOINC $tbLoinc',
                     ),
+                    if (_lilaController.text.trim().isNotEmpty)
+                      _buildLoincBadge(
+                        'LiLA',
+                        '${_lilaController.text.trim()} cm',
+                        'LOINC 56072-2',
+                      ),
                     _buildLoincBadge(
                       'Diagnosis Gizi',
                       _smartGrowthResult?.isStunting == true
@@ -8032,6 +8268,14 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                 text,
               ),
               _buildReviewRow('Berat & Tinggi', '$bb kg / $tb cm', sub, text),
+              _buildReviewRow(
+                'LiLA (Lingkar Lengan Atas)',
+                _lilaController.text.trim().isNotEmpty
+                    ? '${_lilaController.text.trim()} cm'
+                    : '-',
+                sub,
+                text,
+              ),
               _buildReviewRow(
                 'Status Gizi BB/TB',
                 _smartGrowthResult?.kategoriGiziBbtb ?? 'Belum Dianalisis',
@@ -8345,16 +8589,23 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                   vertical: 12,
                 ),
               ),
-              onPressed: () => _confirmRePromptDialog(),
+              onPressed:
+                  (_isLoadingReasoning || _reasoningCooldownSeconds > 0)
+                  ? null
+                  : () => _confirmRePromptDialog(),
               icon: const Icon(
                 Icons.refresh_rounded,
                 size: 15,
                 color: Color(0xFF1ABC9C),
               ),
               label: Text(
-                isEn
-                    ? 'Re-Prompt (${_reasoningPromptCount}x)'
-                    : 'Prompt Ulang (${_reasoningPromptCount}x)',
+                _reasoningCooldownSeconds > 0
+                    ? (isEn
+                          ? 'Wait ${_reasoningCooldownSeconds}s'
+                          : 'Jeda ${_reasoningCooldownSeconds}d')
+                    : (isEn
+                          ? 'Re-Prompt (${_reasoningPromptCount}x)'
+                          : 'Prompt Ulang (${_reasoningPromptCount}x)'),
                 style: GoogleFonts.outfit(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
@@ -8882,7 +9133,7 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
   }
 
   // ===========================================================================
-  // CLINICAL AI REASONING MODEL (GEMINI 2.5 FLASH)
+  // CLINICAL AI REASONING MODEL (GEMINI 3.6 FLASH)
   // ===========================================================================
   Widget _buildReasoningSection(
     Color cardBg,
@@ -8895,11 +9146,11 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
     if (_isLoadingReasoning) {
       return _buildProgressBarLoadingCard(
         title: isEn
-            ? 'Clinical Reasoning Engine Working (Gemini 2.5 Flash)...'
-            : 'Clinical Reasoning Engine Sedang Bekerja (Gemini 2.5 Flash)...',
+            ? 'Clinical Reasoning Engine Working (Gemini 3.6 Flash)...'
+            : 'Clinical Reasoning Engine Sedang Bekerja (Gemini 3.6 Flash)...',
         subtitle: isEn
             ? 'Structuring pediatric chain-of-thought, clinical risk factors, and KIA nutrition intervention plan.'
-            : 'Model Penalaran Klinis AI (Gemini 2.5 Flash) sedang menyusun alur berpikir medis, analisis faktor risiko, dan rencana intervensi nutrisi sesuai standar WHO/Kemenkes RI.',
+            : 'Model Penalaran Klinis AI (Gemini 3.6 Flash) sedang menyusun alur berpikir medis, analisis faktor risiko, dan rencana intervensi nutrisi sesuai standar WHO/Kemenkes RI.',
         cardBg: cardBg,
         border: border,
         text: text,
@@ -8908,12 +9159,12 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
         steps: isEn
             ? [
                 'Child Anthropometric Data',
-                'Gemini 2.5 Flash Reasoning',
+                'Gemini 3.6 Flash Reasoning',
                 'KIA Nutritional Action Plan',
               ]
             : [
                 'Data Antropometri Balita',
-                'Penalaran Gemini 2.5 Flash',
+                'Penalaran Gemini 3.6 Flash',
                 'Rekomendasi Intervensi Gizi KIA',
               ],
         activeStepIndex: 1,
@@ -8998,16 +9249,21 @@ Interoperabilitas SATUSEHAT Kemenkes RI (FHIR R4)
                 ),
               ),
               CustomButton(
-                text: _reasoningPromptCount > 0
+                text: _reasoningCooldownSeconds > 0
+                    ? 'Jeda ${_reasoningCooldownSeconds}d'
+                    : _reasoningPromptCount > 0
                     ? 'Prompt Ulang AI (${_reasoningPromptCount}x)'
                     : 'Analisis Ulang AI',
                 icon: Icons.refresh_rounded,
                 height: 34,
                 primaryColor: const Color(0xFF1ABC9C),
                 isSecondary: true,
-                onPressed: () {
-                  _confirmRePromptDialog();
-                },
+                onPressed:
+                    (_isLoadingReasoning || _reasoningCooldownSeconds > 0)
+                    ? null
+                    : () {
+                        _confirmRePromptDialog();
+                      },
               ),
             ],
           ),

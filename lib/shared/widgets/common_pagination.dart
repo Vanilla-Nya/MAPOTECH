@@ -20,7 +20,7 @@ class ReusablePagination extends StatelessWidget {
     required this.totalItems,
     required this.itemsPerPage,
     required this.currentPage,
-    this.allowedRowOptions = const [10, 50, 100],
+    this.allowedRowOptions = const [10, 25, 50, 100],
     required this.onPageChanged,
     required this.onItemsPerPageChanged,
     required this.textColor,
@@ -33,11 +33,22 @@ class ReusablePagination extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final totalPages = (totalItems / itemsPerPage).ceil();
-    final startIndex = totalItems == 0 ? 0 : (currentPage - 1) * itemsPerPage;
-    final endIndex = (startIndex + itemsPerPage) > totalItems
+    final rowOptions = allowedRowOptions.isNotEmpty
+        ? allowedRowOptions
+        : const [10, 25, 50, 100];
+    final effectiveItemsPerPage = rowOptions.contains(itemsPerPage)
+        ? itemsPerPage
+        : rowOptions.first;
+    final totalPages = totalItems == 0
+        ? 1
+        : (totalItems / effectiveItemsPerPage).ceil();
+    final safeCurrentPage = currentPage.clamp(1, totalPages);
+    final startIndex = totalItems == 0
+        ? 0
+        : (safeCurrentPage - 1) * effectiveItemsPerPage;
+    final endIndex = (startIndex + effectiveItemsPerPage) > totalItems
         ? totalItems
-        : (startIndex + itemsPerPage);
+        : (startIndex + effectiveItemsPerPage);
 
     final showStart = totalItems == 0 ? 0 : startIndex + 1;
     final isEnglish = languageCode.toLowerCase() == 'en';
@@ -79,7 +90,7 @@ class ReusablePagination extends StatelessWidget {
                 ),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<int>(
-                    value: itemsPerPage,
+                    value: effectiveItemsPerPage,
                     dropdownColor: inputBg,
                     icon: Icon(
                       Icons.keyboard_arrow_down_rounded,
@@ -91,7 +102,7 @@ class ReusablePagination extends StatelessWidget {
                       fontWeight: FontWeight.bold,
                       color: textColor,
                     ),
-                    items: allowedRowOptions.map((int value) {
+                    items: rowOptions.map((int value) {
                       return DropdownMenuItem<int>(
                         value: value,
                         child: Text('$value'),
@@ -133,18 +144,18 @@ class ReusablePagination extends StatelessWidget {
             children: [
               _buildNavButton(
                 icon: Icons.first_page_rounded,
-                isEnabled: currentPage > 1,
+                isEnabled: safeCurrentPage > 1,
                 onTap: () => onPageChanged(1),
               ),
               const SizedBox(width: 6),
               _buildNavButton(
                 icon: Icons.chevron_left_rounded,
-                isEnabled: currentPage > 1,
-                onTap: () => onPageChanged(currentPage - 1),
+                isEnabled: safeCurrentPage > 1,
+                onTap: () => onPageChanged(safeCurrentPage - 1),
               ),
               const SizedBox(width: 8),
               Text(
-                '$currentPage / ${totalPages == 0 ? 1 : totalPages}',
+                '$safeCurrentPage / $totalPages',
                 style: GoogleFonts.outfit(
                   fontSize: 11,
                   fontWeight: FontWeight.w900,
@@ -154,13 +165,13 @@ class ReusablePagination extends StatelessWidget {
               const SizedBox(width: 8),
               _buildNavButton(
                 icon: Icons.chevron_right_rounded,
-                isEnabled: currentPage < totalPages,
-                onTap: () => onPageChanged(currentPage + 1),
+                isEnabled: safeCurrentPage < totalPages,
+                onTap: () => onPageChanged(safeCurrentPage + 1),
               ),
               const SizedBox(width: 6),
               _buildNavButton(
                 icon: Icons.last_page_rounded,
-                isEnabled: currentPage < totalPages,
+                isEnabled: safeCurrentPage < totalPages,
                 onTap: () => onPageChanged(totalPages),
               ),
             ],

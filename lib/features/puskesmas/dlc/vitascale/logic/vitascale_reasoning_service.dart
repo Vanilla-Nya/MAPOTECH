@@ -23,10 +23,10 @@ class VitaScaleReasoningResult {
     required this.medicalProtocol,
     required this.parentEducation,
     required this.generatedAt,
-    this.modelUsed = 'gemini-2.5-flash',
+    this.modelUsed = 'gemini-3.6-flash',
   });
 
-  factory VitaScaleReasoningResult.fromMap(Map<String, dynamic> map, {String model = 'gemini-2.5-flash'}) {
+  factory VitaScaleReasoningResult.fromMap(Map<String, dynamic> map, {String model = 'gemini-3.6-flash'}) {
     final rawSteps = map['chain_of_thought_steps'] ?? map['chainOfThoughtSteps'];
     List<String> steps = [];
     if (rawSteps is List) {
@@ -62,9 +62,46 @@ class VitaScaleReasoningResult {
   }
 }
 
-/// Service untuk memanggil Reasoning Model (Gemini 2.5 Flash)
+/// Service untuk memanggil Reasoning Model (Gemini 3.6 Flash)
 class VitaScaleReasoningService {
-  static const String _fallbackApiKey = 'AIzaSyBWARZtPoJ44Tscl2W-SXZyBZ6MpMZX1SI';
+  static const String _fallbackApiKey = '';
+
+  // ─── In-memory cache ───────────────────────────────────────────────────────
+  // Key = hash dari parameter input (nama + usia + BB + TB + label MLP).
+  // Cache berlaku selama sesi app aktif (bukan persisten) untuk mencegah
+  // request duplikat saat user tap "Reasoning" berulang pada pasien yang sama.
+  static final Map<String, VitaScaleReasoningResult> _cache = {};
+
+  static String _cacheKey({
+    required String childName,
+    required double ageMonths,
+    required double weightKg,
+    required double heightCm,
+    double? lilaCm,
+    required String giziBbtb,
+    required String stuntingTbu,
+    required String language,
+  }) =>
+      '${childName.trim().toLowerCase()}'
+      '|${ageMonths.toStringAsFixed(1)}'
+      '|${weightKg.toStringAsFixed(2)}'
+      '|${heightCm.toStringAsFixed(1)}'
+      '|${lilaCm != null ? lilaCm.toStringAsFixed(1) : ''}'
+      '|${giziBbtb.toLowerCase()}'
+      '|${stuntingTbu.toLowerCase()}'
+      '|$language';
+
+  // ─── Retry & Multi-Model Failover config ──────────────────────────────────
+  // Urutan model LLM: utamakan gemini-3.6-flash; bila server mengalami lonjakan
+  // beban (HTTP 503) atau rate-limit (HTTP 429), failover otomatis ke seri
+  // Flash-Lite agar tetap menggunakan penalaran LLM live sebelum jatuh ke rule-based.
+  static const List<String> _candidateModels = [
+    'gemini-3.6-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+  ];
+  static const int _maxRetriesPerModel = 2;
+  static const int _baseDelaySeconds = 3;
 
   /// Menganalisis hasil klasifikasi MLP dengan model penalaran klinis
   static Future<VitaScaleReasoningResult> generateReasoning({
@@ -81,26 +118,35 @@ class VitaScaleReasoningService {
     bool? receivedVitA,
     bool? receivedDeworming,
     String language = 'id',
+    bool forceRefresh = false,
   }) async {
+    // ── 1. Cek cache terlebih dahulu (kecuali forceRefresh = true) ───────────
+    final key = _cacheKey(
+      childName: childName,
+      ageMonths: ageMonths,
+      weightKg: weightKg,
+      heightCm: heightCm,
+      lilaCm: lilaCm,
+      giziBbtb: mlpResult.kategoriGiziBbtb,
+      stuntingTbu: mlpResult.kategoriStuntingTbu,
+      language: language,
+    );
+    if (!forceRefresh && _cache.containsKey(key)) {
+      debugPrint('[VitaScaleReasoning] Cache HIT → $key');
+      return _cache[key]!;
+    }
+
     final apiKey = (dotenv.env['GEMINI_API_KEY'] != null &&
             dotenv.env['GEMINI_API_KEY']!.isNotEmpty)
         ? dotenv.env['GEMINI_API_KEY']!
         : _fallbackApiKey;
 
-    const modelName = 'gemini-2.5-flash';
     final isEn = language == 'en';
     final langDirective = isEn
         ? 'MANDATORY LANGUAGE: ENGLISH. The user interface language is set to ENGLISH. You MUST provide the response, chain of thought, and clinical recommendations in ENGLISH. All values for keys in the JSON must be in fluent English.'
         : 'BAHASA RESPON: WAJIB BAHASA INDONESIA. Pengguna menggunakan Bahasa Indonesia. Seluruh isi nilai pada JSON wajib dalam Bahasa Indonesia yang formal, terstruktur, dan berbasis bukti.';
 
-    final model = GenerativeModel(
-      model: modelName,
-      apiKey: apiKey,
-      generationConfig: GenerationConfig(
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-      ),
-      systemInstruction: Content.system('''
+    final systemInstruction = Content.system('''
 Anda adalah Dokter Spesialis Anak Konsultan Tumbuh Kembang & Ahli Gizi Klinis di sistem MAPOTECH VitaScale terintegrasi SATUSEHAT Kemenkes RI.
 Tugas Anda adalah melakukan Clinical Reasoning (Penalaran Klinis Berbasis Bukti) terhadap data skrining balita dan hasil klasifikasi Machine Learning (Keras MLP).
 
@@ -174,8 +220,7 @@ WAJIB mengembalikan HANYA format JSON valid berikut (tanpa markdown atau teks pe
   "medical_protocol": "Protokol tindakan fasilitas kesehatan: jadwal kontrol penimbangan (14 hari untuk gizi kurang/buruk, 30 hari untuk gizi baik), indikasi rujukan faskes/Dokter Spesialis Anak jika 2T/BGM/red flags, dan suplementasi mikronutrien (Vitamin A, Taburia, Zat Besi/Zinc, Obat Cacing).",
   "parent_education": "Pesan edukasi praktis, mudah dipahami, dan empatik untuk orang tua di rumah mengenai praktik pemberian makan aktif responsif, kebersihan sanitasi, dan stimulasi tumbuh kembang balita."
 }
-'''),
-    );
+''');
 
     final promptText = '''
 Lakukan analisis Clinical Reasoning berbasis Protokol Buku KIA 2024 & Standar SATUSEHAT Kemenkes RI untuk data skrining balita berikut:
@@ -203,22 +248,86 @@ Hasil Prediksi Model Machine Learning VitaScale (Keras MLP):
 Berikan alur penalaran klinis terstruktur (Chain of Thought), evaluasi parameter antropometri Buku KIA, identifikasi faktor risiko etiologi sesuai usia, rekomendasi nutrisi protein hewani & tekstur MP-ASI Buku KIA 2024, protokol tindakan faskes, serta edukasi orang tua dalam format JSON.
 ''';
 
-    try {
-      final response = await model.generateContent([Content.text(promptText)]);
-      final rawText = response.text?.trim() ?? '{}';
+    // ── 2. Multi-model LLM failover + exponential backoff (429 / 503 / timeout)
+    for (final activeModel in _candidateModels) {
+      final model = GenerativeModel(
+        model: activeModel,
+        apiKey: apiKey,
+        generationConfig: GenerationConfig(
+          responseMimeType: 'application/json',
+          temperature: 0.2,
+        ),
+        systemInstruction: systemInstruction,
+      );
 
-      final cleanJson = rawText
-          .replaceAll(RegExp(r'^```json\s*', caseSensitive: false), '')
-          .replaceAll(RegExp(r'^```\s*', caseSensitive: false), '')
-          .replaceAll(RegExp(r'\s*```$', caseSensitive: false), '')
-          .trim();
+      for (int attempt = 1; attempt <= _maxRetriesPerModel; attempt++) {
+        try {
+          final response = await model
+              .generateContent([Content.text(promptText)])
+              .timeout(const Duration(seconds: 25));
+          final rawText = response.text?.trim() ?? '{}';
 
-      final Map<String, dynamic> parsed = jsonDecode(cleanJson);
-      return VitaScaleReasoningResult.fromMap(parsed, model: modelName);
-    } catch (e) {
-      debugPrint('[VitaScaleReasoning] Error: $e');
-      // Kembalikan fallback reasoning cerdas berbasis aturan klinis jika jaringan offline
-      return _generateClinicalRuleBasedFallback(
+          var cleanJson = rawText
+              .replaceAll(RegExp(r'^```json\s*', caseSensitive: false), '')
+              .replaceAll(RegExp(r'^```\s*', caseSensitive: false), '')
+              .replaceAll(RegExp(r'\s*```$', caseSensitive: false), '')
+              .trim();
+          final firstBrace = cleanJson.indexOf('{');
+          final lastBrace = cleanJson.lastIndexOf('}');
+          if (firstBrace != -1 && lastBrace > firstBrace) {
+            cleanJson = cleanJson.substring(firstBrace, lastBrace + 1);
+          }
+
+          final Map<String, dynamic> parsed = jsonDecode(cleanJson);
+          final result =
+              VitaScaleReasoningResult.fromMap(parsed, model: activeModel);
+
+          _cache[key] = result;
+          debugPrint('[VitaScaleReasoning] Success ($activeModel) → $key');
+          return result;
+        } catch (e) {
+          final errLower = e.toString().toLowerCase();
+          final isAuthOrInvalid = errLower.contains('api_key_invalid') ||
+              errLower.contains('api key not valid') ||
+              errLower.contains('permission_denied') ||
+              errLower.contains('403');
+          if (isAuthOrInvalid) {
+            debugPrint('[VitaScaleReasoning] Auth error ($activeModel): $e');
+            break;
+          }
+
+          final isTransient = errLower.contains('429') ||
+              errLower.contains('503') ||
+              errLower.contains('500') ||
+              errLower.contains('unavailable') ||
+              errLower.contains('overloaded') ||
+              errLower.contains('high demand') ||
+              errLower.contains('resource_exhausted') ||
+              errLower.contains('quota') ||
+              errLower.contains('rate') ||
+              errLower.contains('timeout') ||
+              e is FormatException;
+
+          if (isTransient && attempt < _maxRetriesPerModel) {
+            final delaySeconds = _baseDelaySeconds * attempt;
+            debugPrint(
+              '[VitaScaleReasoning] Transient ($activeModel, attempt $attempt/$_maxRetriesPerModel) — '
+              'tunggu $delaySeconds d: $e',
+            );
+            await Future.delayed(Duration(seconds: delaySeconds));
+            continue;
+          }
+
+          debugPrint(
+            '[VitaScaleReasoning] Failover dari $activeModel (attempt $attempt): $e',
+          );
+          break;
+        }
+      }
+    }
+
+    // ── 3. Fallback berbasis aturan klinis jika seluruh model LLM gagal ──────
+    return _generateClinicalRuleBasedFallback(
         childName: childName,
         genderLabel: genderLabel,
         ageMonths: ageMonths,
@@ -229,8 +338,32 @@ Berikan alur penalaran klinis terstruktur (Chain of Thought), evaluasi parameter
         measurementMethod: measurementMethod,
         language: language,
       );
-    }
   }
+
+  /// Wrapper untuk unit test fallback rule-based klinis (Buku KIA 2024)
+  @visibleForTesting
+  static VitaScaleReasoningResult generateClinicalFallbackForTest({
+    required String childName,
+    required String genderLabel,
+    required double ageMonths,
+    required double weightKg,
+    required double heightCm,
+    required HasilSmartGrowthBalita mlpResult,
+    double? headCircumferenceCm,
+    String? measurementMethod,
+    String language = 'id',
+  }) =>
+      _generateClinicalRuleBasedFallback(
+        childName: childName,
+        genderLabel: genderLabel,
+        ageMonths: ageMonths,
+        weightKg: weightKg,
+        heightCm: heightCm,
+        mlpResult: mlpResult,
+        headCircumferenceCm: headCircumferenceCm,
+        measurementMethod: measurementMethod,
+        language: language,
+      );
 
   /// Fallback cerdas berbasis protokol antropometri & Buku KIA 2024 jika koneksi ke Gemini terhambat
   static VitaScaleReasoningResult _generateClinicalRuleBasedFallback({
@@ -247,6 +380,11 @@ Berikan alur penalaran klinis terstruktur (Chain of Thought), evaluasi parameter
     final isEn = language == 'en';
     final isStunting = mlpResult.isStunting;
     final isGiziKurang = mlpResult.isGiziBurukAtauKurang;
+
+    // Deteksi status overnutrisi dari label MLP
+    final giziBbtbLabel = mlpResult.kategoriGiziBbtb.toLowerCase();
+    final isObesitas = giziBbtbLabel.contains('obesitas');
+    final isGiziLebih = giziBbtbLabel.contains('lebih') && !isObesitas;
 
     String summary;
     List<String> steps = [];
@@ -283,7 +421,114 @@ Berikan alur penalaran klinis terstruktur (Chain of Thought), evaluasi parameter
       }
     }
 
-    if (isStunting || isGiziKurang) {
+    if (isObesitas) {
+      // ─── Cabang OBESITAS ───────────────────────────────────────────────────
+      if (isEn) {
+        summary = '$childName (${ageMonths.toStringAsFixed(0)} months, $weightKg kg, '
+            '${heightCm.toStringAsFixed(1)} cm) is classified as Obesity (WHZ > +3 SD) '
+            'with ${mlpResult.kategoriStuntingTbu} height-for-age (HAZ). '
+            'This requires structured weight management — NOT a restrictive diet — combined with '
+            'physical activity and elimination of ultra-processed foods and sugary drinks.';
+        steps = [
+          'WHZ evaluation: $weightKg kg / ${heightCm.toStringAsFixed(1)} cm exceeds +3 SD WHO threshold → classified as Obesity by MLP (confidence ${mlpResult.confidenceBbtb.toStringAsFixed(1)}%).',
+          'HAZ (linear growth): ${mlpResult.kategoriStuntingTbu} at ${mlpResult.confidenceTbu.toStringAsFixed(1)}% — height-for-age is ${mlpResult.isStunting ? "affected" : "within normal range"}.',
+          'Key distinction: Do NOT impose an energy-restrictive diet in toddlers. Target weight stabilisation while height increases naturally.',
+          'Assess dietary history: identify added sugar, sweetened drinks (packaged juice, SKM condensed milk), fried snacks, and ultra-processed foods.',
+        ];
+        etiology = 'Childhood obesity risk factors: excessive added sugar and sweetened beverages, sedentary habits (screen time > 1 hour/day), high-calorie ultra-processed snacks, and possible endocrine or genetic predisposition if rapid-onset.';
+        nutrition = '$ageBasedNutrition OBESITY MANAGEMENT: (1) Strictly stop all sugary drinks, packaged juices, condensed milk (SKM), and fried ultra-processed snacks. (2) Focus on "Isi Piringku Balita": 1/3 complex carbohydrates (rice, corn), 1/3 lean animal protein (boiled egg, grilled fish, steamed chicken breast — avoid frying), 1/3 vegetables & fruit. (3) Do NOT reduce total meals; instead replace empty calories with nutrient-dense foods. (4) Limit screen time, encourage active play ≥ 60 min/day.';
+        protocol = 'Monitor weight and height monthly at Puskesmas (plot WHZ trend). If weight continues to rise or metabolic risk signs appear (blood pressure, fatigue, joint pain), refer to Pediatrician or Clinical Nutrition Specialist within 1 month. Screen for sleep apnea if child snores heavily.';
+        parent = 'Obesity in toddlers is manageable with consistent healthy habits. Focus on replacing unhealthy snacks with fruits, boiled eggs, or steamed corn — without strict dieting that could harm development. Active play is the best calorie balance for children.';
+      } else {
+        summary = '$childName (${ageMonths.toStringAsFixed(0)} bulan, $weightKg kg, '
+            '${heightCm.toStringAsFixed(1)} cm) terklasifikasi Obesitas (BB/TB > +3 SD WHO) '
+            'dengan status tinggi badan ${mlpResult.kategoriStuntingTbu} (TB/U). '
+            'Kondisi ini memerlukan manajemen berat badan terstruktur — bukan diet ketat — '
+            'disertai peningkatan aktivitas fisik dan eliminasi makanan ultra-proses serta minuman manis.';
+        steps = [
+          'Evaluasi BB/TB: $weightKg kg / ${heightCm.toStringAsFixed(1)} cm melampaui ambang +3 SD WHO → Obesitas dikonfirmasi model MLP (keyakinan ${mlpResult.confidenceBbtb.toStringAsFixed(1)}%).',
+          'Status TB/U (pertumbuhan linier): ${mlpResult.kategoriStuntingTbu} pada keyakinan ${mlpResult.confidenceTbu.toStringAsFixed(1)}% — tinggi badan ${mlpResult.isStunting ? "terdampak" : "dalam batas normal"}.',
+          'Penting: Jangan terapkan diet pembatasan energi ketat pada balita. Target adalah stabilisasi berat badan seiring pertambahan tinggi badan secara alami.',
+          'Telaah riwayat diet: identifikasi gula tambahan, minuman manis (jus kemasan, SKM), camilan gorengan, dan makanan ultra-proses yang dikonsumsi sehari-hari.',
+        ];
+        etiology = 'Faktor risiko obesitas pada balita: konsumsi berlebihan gula tambahan dan minuman manis, perilaku sedentari (screen time > 1 jam/hari), camilan ultra-proses padat kalori kosong, dan kemungkinan predisposisi endokrin/genetik bila onset cepat.';
+        nutrition = '$ageBasedNutrition MANAJEMEN OBESITAS: (1) Hentikan TOTAL minuman manis, jus kemasan, susu kental manis (SKM), dan camilan gorengan ultra-proses. (2) Terapkan "Isi Piringku Balita": 1/3 karbohidrat kompleks (nasi, jagung), 1/3 protein hewani rendah lemak (telur rebus, ikan panggang, dada ayam kukus — hindari digoreng), 1/3 sayur & buah segar. (3) Jangan kurangi frekuensi makan; ganti sumber kalori kosong dengan makanan padat nutrisi. (4) Batasi screen time, dorong aktivitas fisik aktif ≥ 60 menit/hari.';
+        protocol = 'Pantau berat badan dan tinggi badan setiap bulan di Puskesmas (plot tren BB/TB). Jika berat terus naik atau muncul tanda risiko metabolik (tekanan darah tinggi, kelelahan, nyeri sendi), rujuk ke Dokter Spesialis Anak atau Spesialis Gizi Klinis dalam 1 bulan. Skrining sleep apnea jika anak mendengkur berat.';
+        parent = 'Obesitas pada balita dapat ditangani dengan konsistensi kebiasaan hidup sehat. Fokus pada mengganti camilan tidak sehat dengan buah, telur rebus, atau jagung rebus — tanpa diet ketat yang bisa mengganggu tumbuh kembang. Bermain aktif adalah penyeimbang kalori terbaik untuk anak.';
+      }
+    } else if (isGiziLebih && isStunting) {
+      // ─── Cabang GIZI LEBIH + STUNTING (double burden) ─────────────────────
+      if (isEn) {
+        summary = '$childName (${ageMonths.toStringAsFixed(0)} months) presents with the '
+            '"double burden" of malnutrition: ${mlpResult.kategoriGiziBbtb} (WHZ > +2 SD) '
+            'combined with ${mlpResult.kategoriStuntingTbu} (HAZ < -2 SD). '
+            'This paradox — excess weight WITH stunted linear growth — requires a specialised '
+            'clinical approach: optimise micronutrient density and height velocity WITHOUT '
+            'adding calorie excess.';
+        steps = [
+          'WHZ assessment: $weightKg kg / ${heightCm.toStringAsFixed(1)} cm → ${mlpResult.kategoriGiziBbtb} (confidence ${mlpResult.confidenceBbtb.toStringAsFixed(1)}%).',
+          'HAZ assessment: height ${heightCm.toStringAsFixed(1)} cm → ${mlpResult.kategoriStuntingTbu} (confidence ${mlpResult.confidenceTbu.toStringAsFixed(1)}%).',
+          'Double burden paradox: child is simultaneously overweight AND stunted — high-calorie catch-up nutrition is CONTRAINDICATED here.',
+          'Priority: improve diet QUALITY (micronutrients, zinc, iron, vitamin D, animal protein) over diet QUANTITY.',
+        ];
+        etiology = 'Double burden of malnutrition risk factors: early life malnutrition shifting to energy-dense, micronutrient-poor diet; excessive carbohydrate/sugar intake suppressing linear growth potential; recurrent infections causing chronic inflammation.';
+        nutrition = '$ageBasedNutrition DOUBLE BURDEN MANAGEMENT: (1) Do NOT apply high-calorie catch-up nutrition protocols — this risks worsening overweight. (2) Focus on micronutrient-rich lean animal protein: boiled egg, grilled fish, steamed chicken liver. (3) Strictly eliminate sugary drinks, packaged juices, and fried ultra-processed snacks. (4) Replace refined carbohydrates with complex sources (sweet potato, corn, whole grains). (5) Encourage active play to support linear growth hormones.';
+        protocol = 'Refer to Pediatrician within 1 month for double burden evaluation: (a) WHZ/HAZ serial monitoring, (b) micronutrient panel (zinc, ferritin, vitamin D), (c) metabolic risk screen. Do NOT wait for 2T criteria — refer now due to complex nutritional status.';
+        parent = 'Your child\'s nutritional situation needs special attention: they carry both excess weight AND stunted height simultaneously. The good news is that the right diet quality — not strict calorie restriction — combined with active play is the most effective solution. See a Pediatrician for personalised guidance.';
+      } else {
+        summary = '$childName (${ageMonths.toStringAsFixed(0)} bulan) mengalami "beban ganda" '
+            'malnutrisi: ${mlpResult.kategoriGiziBbtb} (BB/TB > +2 SD) sekaligus '
+            '${mlpResult.kategoriStuntingTbu} (TB/U < -2 SD). '
+            'Paradoks ini — kelebihan berat DENGAN pertumbuhan linier terhambat — '
+            'memerlukan pendekatan khusus: optimalkan kepadatan mikronutrien dan kecepatan '
+            'pertumbuhan tinggi badan TANPA menambah kelebihan kalori.';
+        steps = [
+          'Evaluasi BB/TB: $weightKg kg / ${heightCm.toStringAsFixed(1)} cm → ${mlpResult.kategoriGiziBbtb} (keyakinan ${mlpResult.confidenceBbtb.toStringAsFixed(1)}%).',
+          'Evaluasi TB/U: tinggi ${heightCm.toStringAsFixed(1)} cm → ${mlpResult.kategoriStuntingTbu} (keyakinan ${mlpResult.confidenceTbu.toStringAsFixed(1)}%).',
+          'Paradoks beban ganda: anak sekaligus kelebihan berat badan DAN mengalami stunting — intervensi catch-up kalori tinggi DIKONTRAINDIKASIKAN pada kasus ini.',
+          'Prioritas: tingkatkan KUALITAS diet (mikronutrien: zinc, besi, vitamin D, protein hewani) bukan KUANTITAS kalori.',
+        ];
+        etiology = 'Faktor risiko beban ganda malnutrisi: malnutrisi dini yang beralih ke pola makan padat energi rendah mikronutrien; asupan karbohidrat/gula berlebih yang menghambat potensi pertumbuhan linier; infeksi berulang yang menyebabkan peradangan kronis.';
+        nutrition = '$ageBasedNutrition MANAJEMEN BEBAN GANDA: (1) JANGAN terapkan protokol catch-up nutrisi padat kalori — berisiko memperburuk kelebihan berat badan. (2) Fokus pada protein hewani rendah lemak kaya mikronutrien: telur rebus, ikan panggang, hati ayam kukus. (3) Hentikan TOTAL minuman manis, jus kemasan, dan camilan gorengan ultra-proses. (4) Ganti karbohidrat olahan dengan sumber kompleks (ubi jalar, jagung, beras merah). (5) Dorong bermain aktif untuk mendukung hormon pertumbuhan linier.';
+        protocol = 'Rujuk ke Dokter Spesialis Anak dalam 1 bulan untuk evaluasi beban ganda: (a) pemantauan serial BB/TB dan TB/U, (b) panel mikronutrien (zinc, feritin, vitamin D), (c) skrining risiko metabolik. JANGAN tunggu kriteria 2T — rujuk segera karena status gizi kompleks.';
+        parent = 'Kondisi gizi anak memerlukan perhatian khusus: secara bersamaan mengalami kelebihan berat badan sekaligus hambatan tinggi badan. Kabar baiknya, kualitas makanan yang tepat — bukan pembatasan kalori ketat — dikombinasikan dengan bermain aktif adalah solusi paling efektif. Konsultasikan ke Dokter Spesialis Anak untuk panduan personal.';
+      }
+    } else if (isGiziLebih) {
+      // ─── Cabang GIZI LEBIH (tanpa stunting) ───────────────────────────────
+      if (isEn) {
+        summary = '$childName (${ageMonths.toStringAsFixed(0)} months, $weightKg kg, '
+            '${heightCm.toStringAsFixed(1)} cm) is classified as ${mlpResult.kategoriGiziBbtb} '
+            '(WHZ > +2 SD) with ${mlpResult.kategoriStuntingTbu} height-for-age. '
+            'Weight management through improved diet quality and reduced empty-calorie intake '
+            'is recommended — without energy-restrictive dieting.';
+        steps = [
+          'WHZ: $weightKg kg / ${heightCm.toStringAsFixed(1)} cm exceeds +2 SD threshold → ${mlpResult.kategoriGiziBbtb} confirmed (MLP confidence ${mlpResult.confidenceBbtb.toStringAsFixed(1)}%).',
+          'HAZ: height-for-age is ${mlpResult.kategoriStuntingTbu} (${mlpResult.confidenceTbu.toStringAsFixed(1)}%) — no linear growth deficit detected.',
+          'No stunting: standard catch-up nutrition is NOT indicated. Focus on weight stabilisation while height increases.',
+          'Review daily intake for excess sugar, sweetened beverages, fried foods, and ultra-processed snacks.',
+        ];
+        etiology = 'Overweight in toddlers commonly arises from: excessive sugary drink consumption (packaged juice, sweetened milk, SKM), energy-dense ultra-processed snacks, sedentary screen time replacing active play.';
+        nutrition = '$ageBasedNutrition OVERWEIGHT MANAGEMENT: (1) Eliminate all sugary drinks (packaged juices, SKM, sweetened tea) — replace with plain water or fresh fruit. (2) Replace fried snacks with steamed corn, boiled sweet potato, or fruit. (3) Maintain "Isi Piringku Balita" with lean animal protein (boiled egg, grilled fish, steamed chicken) and abundant vegetables. (4) Avoid adding extra sugar or salt to children\'s food. (5) Encourage active outdoor play ≥ 60 minutes/day.';
+        protocol = 'Monitor weight and height monthly at Puskesmas. If WHZ does not stabilise in 3 months or if cardiometabolic risk signs appear, refer to Pediatrician or Clinical Nutrition Specialist for structured management.';
+        parent = 'Toddler weight management starts at the table. Small daily changes — replacing sweet drinks with water and swapping fried snacks for boiled alternatives — have a big cumulative impact. Keep monthly Posyandu visits to track progress.';
+      } else {
+        summary = '$childName (${ageMonths.toStringAsFixed(0)} bulan, $weightKg kg, '
+            '${heightCm.toStringAsFixed(1)} cm) terklasifikasi ${mlpResult.kategoriGiziBbtb} '
+            '(BB/TB > +2 SD) dengan status tinggi badan ${mlpResult.kategoriStuntingTbu}. '
+            'Manajemen berat badan melalui peningkatan kualitas diet dan pengurangan asupan '
+            'kalori kosong direkomendasikan — tanpa diet pembatasan energi.';
+        steps = [
+          'Evaluasi BB/TB: $weightKg kg / ${heightCm.toStringAsFixed(1)} cm melampaui ambang +2 SD → ${mlpResult.kategoriGiziBbtb} dikonfirmasi (keyakinan MLP ${mlpResult.confidenceBbtb.toStringAsFixed(1)}%).',
+          'Evaluasi TB/U: status tinggi badan ${mlpResult.kategoriStuntingTbu} (${mlpResult.confidenceTbu.toStringAsFixed(1)}%) — tidak ada defisit pertumbuhan linier.',
+          'Tanpa stunting: nutrisi catch-up kalori tinggi TIDAK diindikasikan. Fokus pada stabilisasi berat badan seiring pertambahan tinggi.',
+          'Telaah asupan harian untuk kelebihan gula, minuman manis, makanan gorengan, dan camilan ultra-proses.',
+        ];
+        etiology = 'Gizi lebih pada balita umumnya disebabkan: konsumsi minuman manis berlebih (jus kemasan, susu manis, SKM), camilan ultra-proses padat kalori kosong, screen time berlebih yang menggantikan aktivitas fisik aktif.';
+        nutrition = '$ageBasedNutrition MANAJEMEN GIZI LEBIH: (1) Hentikan semua minuman manis (jus kemasan, SKM, teh manis) — ganti dengan air putih atau buah segar. (2) Ganti camilan gorengan dengan jagung rebus, ubi jalar kukus, atau buah potong. (3) Pertahankan "Isi Piringku Balita" dengan protein hewani rendah lemak (telur rebus, ikan panggang, ayam kukus) dan sayuran berlimpah. (4) Hindari penambahan gula atau garam ekstra pada makanan anak. (5) Dorong bermain aktif di luar rumah ≥ 60 menit/hari.';
+        protocol = 'Pantau berat badan dan tinggi badan setiap bulan di Puskesmas. Jika BB/TB tidak melandai dalam 3 bulan atau muncul tanda risiko kardiometabolik, rujuk ke Dokter Spesialis Anak atau Spesialis Gizi Klinis untuk manajemen terstruktur.';
+        parent = 'Manajemen berat badan balita dimulai dari meja makan. Perubahan kecil setiap hari — mengganti minuman manis dengan air putih dan camilan goreng dengan rebusan — berdampak besar secara kumulatif. Tetap rutin timbang setiap bulan di Posyandu untuk memantau perkembangan.';
+      }
+    } else if (isStunting || isGiziKurang) {
       if (isEn) {
         summary = 'Anthropometric screening indicates ${mlpResult.kategoriStuntingTbu} (HAZ) and ${mlpResult.kategoriGiziBbtb} (WHZ). Guided by WHO & KIA 2024 protocols, this condition requires accelerated calorie-dense animal protein nutrition and close monitoring.';
         steps = [

@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:mapotech/shared/supabase_service.dart';
 import 'package:mapotech/shared/web_helpers.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Service Terpadu untuk Skema `community_health_center` di Supabase
 /// Menangani Modul:
@@ -25,6 +26,33 @@ class CommunityHealthCenterService {
     return sha256.convert(bytes).toString();
   }
 
+  /// Helper paginasi internal agar query PostgREST tidak terpotong batas 1.000 baris.
+  Future<List<Map<String, dynamic>>> _fetchAllPages(
+    Future<List<dynamic>> Function(int from, int to) fetchPage, {
+    int pageSize = 1000,
+  }) async {
+    final all = <Map<String, dynamic>>[];
+    int offset = 0;
+    while (true) {
+      final batch = await fetchPage(offset, offset + pageSize - 1);
+      final mapped = List<Map<String, dynamic>>.from(batch);
+      all.addAll(mapped);
+      if (mapped.length < pageSize) break;
+      offset += pageSize;
+    }
+    return all;
+  }
+
+  static String _sanitizeOrSearch(String input) {
+    return input.trim().replaceAll(RegExp(r'[,()%]'), ' ').trim();
+  }
+
+  static String _birthDateCutoffYearsAgo(int years) {
+    final now = DateTime.now();
+    final cutoff = DateTime(now.year - years, now.month, now.day);
+    return cutoff.toIso8601String().split('T').first;
+  }
+
   // ===========================================================================
   // 1. MOMICARE (IBU HAMIL 0–9 BULAN)
   // ===========================================================================
@@ -35,20 +63,24 @@ class CommunityHealthCenterService {
     String? search,
   }) async {
     try {
-      var query = SupabaseService.client
-          .schema(schemaName)
-          .from('momicare_queue')
-          .select();
+      final cleanSearch = search != null ? _sanitizeOrSearch(search) : '';
+      return await _fetchAllPages((from, to) {
+        var query = SupabaseService.client
+            .schema(schemaName)
+            .from('momicare_queue')
+            .select();
 
-      if (facilityId != null && facilityId.isNotEmpty) {
-        query = query.eq('facility_id', facilityId);
-      }
-      if (search != null && search.trim().isNotEmpty) {
-        query = query.or('nama_lengkap.ilike.%$search%,nik.ilike.%$search%');
-      }
+        if (facilityId != null && facilityId.isNotEmpty) {
+          query = query.eq('facility_id', facilityId);
+        }
+        if (cleanSearch.isNotEmpty) {
+          query = query.or(
+            'nama_lengkap.ilike.%$cleanSearch%,nik.ilike.%$cleanSearch%',
+          );
+        }
 
-      final response = await query.order('created_at', ascending: false);
-      return List<Map<String, dynamic>>.from(response);
+        return query.order('created_at', ascending: false).range(from, to);
+      });
     } catch (e) {
       debugPrint('[MomiCare] Error fetch queues: $e');
       return [];
@@ -314,28 +346,235 @@ class CommunityHealthCenterService {
   // 3. VITASCALE ANAK (BALITA 0–59 BULAN)
   // ===========================================================================
 
-  /// Mengambil daftar antrian balita di Puskesmas
+  PostgrestFilterBuilder<PostgrestList> _applyVitaScaleQueueFilters(
+    PostgrestFilterBuilder<PostgrestList> query, {
+    String? facilityId,
+    String? search,
+    String ageFilter = 'Semua',
+  }) {
+    var filtered = query;
+    if (facilityId != null && facilityId.isNotEmpty) {
+      filtered = filtered.eq('facility_id', facilityId);
+    }
+    final cleanSearch = search != null ? _sanitizeOrSearch(search) : '';
+    if (cleanSearch.isNotEmpty) {
+      filtered = filtered.or(
+        'nama_anak.ilike.%$cleanSearch%,nik.ilike.%$cleanSearch%,nama_wali.ilike.%$cleanSearch%,alamat.ilike.%$cleanSearch%',
+      );
+    }
+    if (ageFilter == 'Balita < 5 Thn') {
+      filtered = filtered.gt('tanggal_lahir', _birthDateCutoffYearsAgo(5));
+    } else if (ageFilter == 'Bayi < 24 Bln') {
+      filtered = filtered.gt('tanggal_lahir', _birthDateCutoffYearsAgo(2));
+    } else if (ageFilter == 'Anak ≥ 24 Bln') {
+      filtered = filtered.lte('tanggal_lahir', _birthDateCutoffYearsAgo(2));
+    }
+    return filtered;
+  }
+
+  /// Mengambil daftar antrian balita di Puskesmas secara penuh (lintas halaman 1.000 baris).
   Future<List<Map<String, dynamic>>> fetchVitaScaleAnakQueues({
     String? facilityId,
     String? search,
   }) async {
     try {
-      var query = SupabaseService.client
-          .schema(schemaName)
-          .from('vitascale_anak_queue')
-          .select();
-
-      if (facilityId != null && facilityId.isNotEmpty) {
-        query = query.eq('facility_id', facilityId);
-      }
-      if (search != null && search.trim().isNotEmpty) {
-        query = query.or('nama_anak.ilike.%$search%,nik.ilike.%$search%,nama_wali.ilike.%$search%');
-      }
-
-      final response = await query.order('created_at', ascending: false);
-      return List<Map<String, dynamic>>.from(response);
+      return await _fetchAllPages((from, to) {
+        final query = _applyVitaScaleQueueFilters(
+          SupabaseService.client
+              .schema(schemaName)
+              .from('vitascale_anak_queue')
+              .select(),
+          facilityId: facilityId,
+          search: search,
+        );
+        return query.order('created_at', ascending: false).range(from, to);
+      });
     } catch (e) {
       debugPrint('[VitaScale Anak] Error fetch queues: $e');
+      return [];
+    }
+  }
+
+  /// Mengambil antrian balita per halaman (`page` 1-based, `pageSize` 10/25/50/100)
+  /// beserta `totalCount` exact dari Supabase PostgREST.
+  Future<Map<String, dynamic>> fetchVitaScaleAnakQueuesPage({
+    String? facilityId,
+    String? search,
+    String ageFilter = 'Semua',
+    int page = 1,
+    int pageSize = 10,
+  }) async {
+    try {
+      final safePage = page < 1 ? 1 : page;
+      final safeSize = pageSize < 1 ? 10 : pageSize;
+      final from = (safePage - 1) * safeSize;
+      final to = from + safeSize - 1;
+
+      final filtered = _applyVitaScaleQueueFilters(
+        SupabaseService.client
+            .schema(schemaName)
+            .from('vitascale_anak_queue')
+            .select(),
+        facilityId: facilityId,
+        search: search,
+        ageFilter: ageFilter,
+      );
+
+      final res = await filtered
+          .order('created_at', ascending: false)
+          .range(from, to)
+          .count(CountOption.exact);
+
+      return {
+        'items': List<Map<String, dynamic>>.from(res.data),
+        'totalCount': res.count,
+      };
+    } catch (e) {
+      debugPrint('[VitaScale Anak] Error fetch paginated queues: $e');
+      return {'items': <Map<String, dynamic>>[], 'totalCount': 0};
+    }
+  }
+
+  /// Menghitung ringkasan jumlah pasien balita per kategori usia langsung di DB.
+  Future<Map<String, int>> fetchVitaScaleAnakStats({
+    String? facilityId,
+    String? search,
+  }) async {
+    try {
+      Future<int> countForFilter(String ageFilter) async {
+        final q = _applyVitaScaleQueueFilters(
+          SupabaseService.client
+              .schema(schemaName)
+              .from('vitascale_anak_queue')
+              .select('id'),
+          facilityId: facilityId,
+          search: search,
+          ageFilter: ageFilter,
+        );
+        final res = await q.limit(1).count(CountOption.exact);
+        return res.count;
+      }
+
+      final counts = await Future.wait([
+        countForFilter('Semua'),
+        countForFilter('Balita < 5 Thn'),
+        countForFilter('Bayi < 24 Bln'),
+        countForFilter('Anak ≥ 24 Bln'),
+      ]);
+
+      return {
+        'total': counts[0],
+        'balita': counts[1],
+        'under24': counts[2],
+        'over24': counts[3],
+      };
+    } catch (e) {
+      debugPrint('[VitaScale Anak] Error fetch stats: $e');
+      return {'total': 0, 'balita': 0, 'under24': 0, 'over24': 0};
+    }
+  }
+
+  /// Mengambil daftar seluruh anak beserta status pemeriksaan terbaru
+  /// (`status_stunting`, `status_gizi`, `lingkar_lengan_lila_cm`) untuk
+  /// kebutuhan peta wilayah dan ringkasan monitoring stunting secara cepat.
+  Future<List<Map<String, dynamic>>> fetchVitaScaleAnakMonitoringRows({
+    String? facilityId,
+  }) async {
+    try {
+      final queuesFuture = _fetchAllPages((from, to) {
+        var query = SupabaseService.client
+            .schema(schemaName)
+            .from('vitascale_anak_queue')
+            .select(
+              'id, nama_anak, nik, jenis_kelamin, tanggal_lahir, nama_wali, no_telepon, alamat, latitude, longitude',
+            );
+        if (facilityId != null && facilityId.isNotEmpty) {
+          query = query.eq('facility_id', facilityId);
+        }
+        return query.order('created_at', ascending: false).range(from, to);
+      });
+
+      final visitsFuture = () async {
+        try {
+          return await _fetchAllPages((from, to) {
+            var q = SupabaseService.client
+                .schema(schemaName)
+                .from('vitascale_anak_kunjungan')
+                .select(
+                  'id_queue, visit_date, created_at, vitascale_anak_queue!inner(facility_id), vitascale_anak_pemeriksaan(status_stunting, status_gizi, lingkar_lengan_lila_cm)',
+                );
+            if (facilityId != null && facilityId.isNotEmpty) {
+              q = q.eq('vitascale_anak_queue.facility_id', facilityId);
+            }
+            return q
+                .order('visit_date', ascending: false)
+                .order('created_at', ascending: false)
+                .range(from, to);
+          });
+        } catch (_) {
+          return await _fetchAllPages((from, to) {
+            return SupabaseService.client
+                .schema(schemaName)
+                .from('vitascale_anak_kunjungan')
+                .select(
+                  'id_queue, visit_date, created_at, vitascale_anak_pemeriksaan(status_stunting, status_gizi, lingkar_lengan_lila_cm)',
+                )
+                .order('visit_date', ascending: false)
+                .order('created_at', ascending: false)
+                .range(from, to);
+          });
+        }
+      }();
+
+      final results = await Future.wait([queuesFuture, visitsFuture]);
+      final queues = results[0];
+      if (queues.isEmpty) return [];
+
+      final visits = results[1];
+      final latestExamByQueue = <String, Map<String, dynamic>>{};
+
+      for (final v in visits) {
+        final qId = v['id_queue']?.toString() ?? '';
+        if (qId.isEmpty || latestExamByQueue.containsKey(qId)) continue;
+        final exams = v['vitascale_anak_pemeriksaan'] as List? ?? [];
+        if (exams.isNotEmpty) {
+          latestExamByQueue[qId] = Map<String, dynamic>.from(
+            exams.first as Map,
+          );
+        }
+      }
+
+      return queues.map((q) {
+        final qId = q['id']?.toString() ?? '';
+        return {
+          'queue': q,
+          'latest_exam': latestExamByQueue[qId],
+        };
+      }).toList();
+    } catch (e) {
+      debugPrint('[VitaScale Anak] Error fetch monitoring rows: $e');
+      return [];
+    }
+  }
+
+  /// Mengambil riwayat kunjungan + pemeriksaan + diagnosa balita dari Supabase.
+  Future<List<Map<String, dynamic>>> fetchVitaScaleAnakVisitsByQueue(
+    String idQueue,
+  ) async {
+    if (!_isValidUuid(idQueue)) return [];
+    try {
+      return await _fetchAllPages((from, to) {
+        return SupabaseService.client
+            .schema(schemaName)
+            .from('vitascale_anak_kunjungan')
+            .select('*, vitascale_anak_pemeriksaan(*), vitascale_anak_diagnosa(*)')
+            .eq('id_queue', idQueue)
+            .order('visit_date', ascending: false)
+            .order('created_at', ascending: false)
+            .range(from, to);
+      });
+    } catch (e) {
+      debugPrint('[VitaScale Anak] Error fetch visits by queue: $e');
       return [];
     }
   }

@@ -1,8 +1,10 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:mapotech/features/landing/landing_page_data.dart';
 import 'package:mapotech/shared/widgets/ui.dart';
+import '../data/community_health_center_service.dart';
 import '../data/vitascale_models.dart';
 import '../vitascale_dlc_gate.dart';
 import 'vitascale_screening_page.dart';
@@ -82,12 +84,131 @@ class VitaScaleChildHistoryPage extends ConsumerStatefulWidget {
 }
 
 class _VitaScaleChildHistoryPageState extends ConsumerState<VitaScaleChildHistoryPage> {
-  late final List<ChildVisitRecord> _visits;
+  List<ChildVisitRecord> _visits = [];
+  bool _isLoadingVisits = true;
+  int _currentPage = 1;
+  int _itemsPerPage = 10;
 
   @override
   void initState() {
     super.initState();
     _visits = _generateVisitsForChild(widget.child);
+    _loadDbVisits();
+  }
+
+  static Color _colorForGizi(String status) {
+    final lower = status.toLowerCase();
+    if (lower.contains('buruk') || lower.contains('obesitas')) {
+      return const Color(0xFFE74C3C);
+    }
+    if (lower.contains('kurang') || lower.contains('lebih')) {
+      return const Color(0xFFE67E22);
+    }
+    return const Color(0xFF2ECC71);
+  }
+
+  static Color _colorForStunting(String status) {
+    final lower = status.toLowerCase();
+    if (lower.contains('sangat pendek')) {
+      return const Color(0xFFE74C3C);
+    }
+    if (lower.contains('pendek')) {
+      return const Color(0xFFE67E22);
+    }
+    return const Color(0xFF2ECC71);
+  }
+
+  Future<void> _loadDbVisits() async {
+    try {
+      final rows = await CommunityHealthCenterService()
+          .fetchVitaScaleAnakVisitsByQueue(widget.child.id);
+      if (!mounted) return;
+      if (rows.isEmpty) {
+        setState(() => _isLoadingVisits = false);
+        return;
+      }
+
+      final mapped = rows.map((v) {
+        final examList = v['vitascale_anak_pemeriksaan'] as List? ?? [];
+        final exam = examList.isNotEmpty
+            ? Map<String, dynamic>.from(examList.first as Map)
+            : <String, dynamic>{};
+        final diagList = v['vitascale_anak_diagnosa'] as List? ?? [];
+        final diag = diagList.isNotEmpty
+            ? Map<String, dynamic>.from(diagList.first as Map)
+            : <String, dynamic>{};
+
+        final visitDate =
+            DateTime.tryParse(v['visit_date']?.toString() ?? '') ??
+            DateTime.now();
+        final usiaBulan =
+            int.tryParse(exam['usia_bulan']?.toString() ?? '') ??
+            widget.child.ageInMonths;
+        final bb =
+            double.tryParse(exam['berat_badan_kg']?.toString() ?? '') ?? 0.0;
+        final tb =
+            double.tryParse(exam['panjang_tinggi_cm']?.toString() ?? '') ?? 0.0;
+        final lila =
+            double.tryParse(exam['lingkar_lengan_lila_cm']?.toString() ?? '') ??
+            0.0;
+        final lp =
+            double.tryParse(exam['lingkar_perut_cm']?.toString() ?? '') ?? 0.0;
+        final mode = exam['metode_ukur']?.toString() ??
+            (usiaBulan < 24 ? 'PB' : 'TB');
+        final statusGizi = exam['status_gizi']?.toString() ?? 'Gizi Baik';
+        final statusStunting = exam['status_stunting']?.toString() ?? 'Normal';
+        final kmsStatus = exam['kms_status']?.toString() ?? '-';
+        final icd10 = diag['icd10_code']?.toString() ?? 'Z00.1';
+
+        return ChildVisitRecord(
+          visitNumber: v['visit_number']?.toString() ?? 'Bulan-$usiaBulan',
+          monthAgeLabel: 'Bulan ke-$usiaBulan',
+          visitDate: visitDate,
+          weightKg: bb,
+          heightCm: tb,
+          waistCm: lp,
+          lilaCm: lila,
+          mode: mode,
+          statusGizi: statusGizi,
+          statusGiziColor: _colorForGizi(statusGizi),
+          statusStunting: statusStunting,
+          statusStuntingColor: _colorForStunting(statusStunting),
+          confidenceGizi: 95.0,
+          confidenceStunting: 95.0,
+          examiner: v['examiner_name']?.toString() ?? 'Petugas Puskesmas',
+          reasoningSummary:
+              diag['diagnosa_primer']?.toString() ??
+              '$statusGizi • $statusStunting',
+          chainOfThought: [
+            'Posyandu: ${v['posyandu_name'] ?? 'Puskesmas'} (ICD-10: $icd10)',
+            'Status KMS: $kmsStatus • Metode Ukur: $mode',
+            if (exam['dapat_vitamin_a'] == true) 'Suplementasi Kapsul Vitamin A tercatat.',
+          ],
+          riskEtiology:
+              diag['faktor_etiologi']?.toString() ??
+              v['notes']?.toString() ??
+              'Data pemantauan berkala Puskesmas.',
+          nutritionPlan:
+              diag['rencana_nutrisi_harian']?.toString() ??
+              'Lanjutkan pemantauan gizi seimbang sesuai Buku KIA 2024.',
+          medicalProtocol:
+              diag['rekomendasi_protein_hewani']?.toString() ??
+              'Konsumsi protein hewani harian & kontrol Posyandu bulan berikutnya.',
+          parentEducation:
+              diag['edukasi_orang_tua']?.toString() ??
+              'Bawa Buku KIA pada jadwal penimbangan berikutnya.',
+        );
+      }).toList();
+
+      setState(() {
+        _visits = mapped;
+        _currentPage = 1;
+        _isLoadingVisits = false;
+      });
+    } catch (e) {
+      debugPrint('[ChildHistory] Error loading DB visits: $e');
+      if (mounted) setState(() => _isLoadingVisits = false);
+    }
   }
 
   /// Menghasilkan riwayat kunjungan berkala per bulan untuk balita
@@ -613,6 +734,15 @@ class _VitaScaleChildHistoryPageState extends ConsumerState<VitaScaleChildHistor
     final child = widget.child;
     final isUnder24 = child.isUnder24Months;
 
+    final totalVisits = _visits.length;
+    final totalPages = math.max(1, (totalVisits / _itemsPerPage).ceil());
+    final safePage = _currentPage.clamp(1, totalPages);
+    final startIdx = totalVisits == 0 ? 0 : (safePage - 1) * _itemsPerPage;
+    final endIdx = math.min(totalVisits, startIdx + _itemsPerPage);
+    final paginatedVisits = totalVisits == 0
+        ? <ChildVisitRecord>[]
+        : _visits.sublist(startIdx, endIdx);
+
     return VitaScaleDlcGate(
       menuTitle: 'Pemeriksaan & Kunjungan Anak',
       child: Container(
@@ -966,8 +1096,8 @@ class _VitaScaleChildHistoryPageState extends ConsumerState<VitaScaleChildHistor
                                         ],
                                       ),
                                       // Table Data Rows (Clickable!)
-                                      ..._visits.map((visit) {
-                                        final isLatest = visit == _visits.first;
+                                      ...paginatedVisits.map((visit) {
+                                        final isLatest = _visits.isNotEmpty && visit == _visits.first;
                                         void onRowTap() => _showVisitDetailModal(visit);
                                         return TableRow(
                                           decoration: BoxDecoration(
@@ -1098,6 +1228,38 @@ class _VitaScaleChildHistoryPageState extends ConsumerState<VitaScaleChildHistor
                               );
                             },
                           ),
+                          const SizedBox(height: 16),
+                          ReusablePagination(
+                            totalItems: totalVisits,
+                            itemsPerPage: _itemsPerPage,
+                            currentPage: safePage,
+                            allowedRowOptions: const [10, 25, 50, 100],
+                            onPageChanged: (page) =>
+                                setState(() => _currentPage = page),
+                            onItemsPerPageChanged: (val) {
+                              if (val != null) {
+                                setState(() {
+                                  _itemsPerPage = val;
+                                  _currentPage = 1;
+                                });
+                              }
+                            },
+                            textColor: textColor,
+                            subtitleColor: subtitleColor,
+                            borderColor: borderColor,
+                            inputBg: cardBgColor,
+                            activeColor: const Color(0xFF1ABC9C),
+                            languageCode: ref.read(landingPageProvider).language,
+                          ),
+                          if (_isLoadingVisits)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: LinearProgressIndicator(
+                                minHeight: 2,
+                                color: const Color(0xFF1ABC9C),
+                                backgroundColor: borderColor,
+                              ),
+                            ),
                         ],
                       ),
                     ),

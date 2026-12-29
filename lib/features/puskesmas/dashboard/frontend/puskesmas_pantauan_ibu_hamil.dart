@@ -1,8 +1,12 @@
+import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:mapotech/features/landing/landing_page_data.dart';
+import 'package:mapotech/features/puskesmas/dlc/vitascale/data/wilayah_monitoring_models.dart';
+import 'package:mapotech/shared/geo_boundary_service.dart';
 import 'package:mapotech/shared/widgets/ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -42,8 +46,8 @@ class IbuHamilModel {
     required this.ancStatus,
     required this.hb,
     required this.lila,
-    this.latitude = -7.9582,
-    this.longitude = 113.9123,
+    this.latitude = -7.98481,
+    this.longitude = 113.99405,
     this.alamat = 'Desa Sumber Wringin',
     this.noTelepon = '0812-3456-7890',
     this.jumlahKunjungan = 4,
@@ -141,8 +145,8 @@ final List<IbuHamilModel> _initialMasterIbuHamilData = [
     ancStatus: 'K4 Terpenuhi',
     hb: '11.5 g/dL',
     lila: '24.5 cm',
-    latitude: -7.9582,
-    longitude: 113.9123,
+    latitude: -7.9882,
+    longitude: 113.9978,
     alamat: 'Dusun Krajan, RT 02/RW 01, Sumber Wringin',
     noTelepon: '0812-3456-7890',
     jumlahKunjungan: 4,
@@ -223,8 +227,8 @@ final List<IbuHamilModel> _initialMasterIbuHamilData = [
     ancStatus: 'K5 Terpenuhi',
     hb: '10.2 g/dL (Anemia Ringan)',
     lila: '22.0 cm (Kek)',
-    latitude: -7.9645,
-    longitude: 113.9056,
+    latitude: -7.9565,
+    longitude: 114.0312,
     alamat: 'Dusun Tengah, RT 05/RW 02, Sukorejo',
     noTelepon: '0852-9876-5432',
     jumlahKunjungan: 5,
@@ -319,8 +323,8 @@ final List<IbuHamilModel> _initialMasterIbuHamilData = [
     ancStatus: 'K2 Terpenuhi',
     hb: '12.1 g/dL',
     lila: '25.0 cm',
-    latitude: -7.9512,
-    longitude: 113.9210,
+    latitude: -8.0005,
+    longitude: 113.9382,
     alamat: 'Dusun Barat, RT 01/RW 03, Tlogosari',
     noTelepon: '0813-1122-3344',
     jumlahKunjungan: 2,
@@ -373,8 +377,8 @@ final List<IbuHamilModel> _initialMasterIbuHamilData = [
     ancStatus: 'K6 Terpenuhi',
     hb: '9.8 g/dL',
     lila: '21.5 cm (Kek)',
-    latitude: -7.9698,
-    longitude: 113.8990,
+    latitude: -8.0282,
+    longitude: 114.0394,
     alamat: 'Dusun Selatan, RT 04/RW 01, Rejoagung',
     noTelepon: '0877-6543-2100',
     jumlahKunjungan: 6,
@@ -469,6 +473,126 @@ final List<IbuHamilModel> _initialMasterIbuHamilData = [
       },
     ],
   ),
+  IbuHamilModel(
+    id: 'KIA-005',
+    nama: 'Nurul Hidayah',
+    nik: '3511085804970007',
+    umur: 29,
+    namaSuami: 'Arif Rahman',
+    usiaKehamilan: '22 Minggu',
+    trimester: 'Trimester 2',
+    hpl: '12 Oktober 2026',
+    ksprStatus: 'Risiko Rendah (KRR)',
+    ksprColor: Color(0xFF2ECC71),
+    ancStatus: 'K3 Terpenuhi',
+    hb: '11.9 g/dL',
+    lila: '24.8 cm',
+    latitude: -7.9688,
+    longitude: 113.9752,
+    alamat: 'Dusun Karang, RT 02/RW 01, Sukosari Kidul',
+    noTelepon: '0813-7788-9900',
+    jumlahKunjungan: 3,
+    waktuKunjunganTerakhir: '24 Juli 2026, 10:00 WIB',
+    faskesPemeriksa: 'Ponkesdes Sumber Wringin',
+    desaBinaan: 'Sukosari Kidul',
+    isSyncedToPuskesmas: true,
+    riwayatKunjungan: [
+      {
+        'kunjungan': 'K3 (Trimester 2)',
+        'date': '24 Jul 2026',
+        'time': '10:00 WIB',
+        'pemeriksa': 'Bidan Anita (Ponkesdes Sumber Wringin)',
+        'td': '115/75 mmHg',
+        'djj': '142 bpm',
+        'tfu': '20 cm',
+        'bb_tb': '54 kg | 157 cm',
+        'hb_lila': '11.9 g/dL | 24.8 cm',
+        'protein_urin': 'Negatif',
+        'resep': 'Tablet Fe 30 Tab, Kalsium 500mg',
+        'catatan': 'Kondisi ibu dan janin sehat, pertumbuhan sesuai usia kehamilan.',
+      },
+    ],
+  ),
+  IbuHamilModel(
+    id: 'KIA-006',
+    nama: 'Rini Anggraini',
+    nik: '3511086209950008',
+    umur: 31,
+    namaSuami: 'Irwan Setiawan',
+    usiaKehamilan: '26 Minggu',
+    trimester: 'Trimester 2',
+    hpl: '15 September 2026',
+    ksprStatus: 'Risiko Tinggi (KRT)',
+    ksprColor: Color(0xFFE67E22),
+    ancStatus: 'K4 Terpenuhi',
+    hb: '10.6 g/dL',
+    lila: '22.8 cm (Kek)',
+    latitude: -7.9535,
+    longitude: 113.9782,
+    alamat: 'Dusun Sumber Tengah, RT 03/RW 01, Sumber Gading',
+    noTelepon: '0877-6543-2101',
+    jumlahKunjungan: 4,
+    waktuKunjunganTerakhir: '26 Juli 2026, 09:15 WIB',
+    faskesPemeriksa: 'Ponkesdes Sumber Wringin',
+    desaBinaan: 'Sumber Gading',
+    isSyncedToPuskesmas: true,
+    riwayatKunjungan: [
+      {
+        'kunjungan': 'K4 (Trimester 2)',
+        'date': '26 Jul 2026',
+        'time': '09:15 WIB',
+        'pemeriksa': 'Bidan Rina (Ponkesdes Sumber Wringin)',
+        'td': '118/76 mmHg',
+        'djj': '144 bpm',
+        'tfu': '24 cm',
+        'bb_tb': '47 kg | 153 cm',
+        'hb_lila': '10.6 g/dL | 22.8 cm',
+        'protein_urin': 'Negatif',
+        'resep': 'PMT Ibu Hamil, Tablet Tambah Darah Fe 60 Tab',
+        'catatan': 'Terdeteksi KEK (LiLA 22.8 cm) dan anemia ringan (Hb 10.6 g/dL). Dijadwalkan PMT & kontrol 2 minggu.',
+      },
+    ],
+  ),
+  IbuHamilModel(
+    id: 'KIA-007',
+    nama: 'Siti Aminah',
+    nik: '3511084411980009',
+    umur: 28,
+    namaSuami: 'Hadi Prasetyo',
+    usiaKehamilan: '30 Minggu',
+    trimester: 'Trimester 3',
+    hpl: '08 Agustus 2026',
+    ksprStatus: 'Risiko Rendah (KRR)',
+    ksprColor: Color(0xFF2ECC71),
+    ancStatus: 'K5 Terpenuhi',
+    hb: '12.0 g/dL',
+    lila: '25.2 cm',
+    latitude: -8.0075,
+    longitude: 113.9960,
+    alamat: 'Dusun Krajan, RT 01/RW 02, Tegal Jati',
+    noTelepon: '0819-8765-4321',
+    jumlahKunjungan: 5,
+    waktuKunjunganTerakhir: '27 Juli 2026, 11:00 WIB',
+    faskesPemeriksa: 'Puskesmas Sumber Wringin',
+    desaBinaan: 'Tegal Jati',
+    isSyncedToPuskesmas: true,
+    riwayatKunjungan: [
+      {
+        'kunjungan': 'K5 (Trimester 3)',
+        'date': '27 Jul 2026',
+        'time': '11:00 WIB',
+        'pemeriksa': 'Bidan Anita (Puskesmas Induk)',
+        'td': '112/72 mmHg',
+        'djj': '140 bpm',
+        'tfu': '28 cm',
+        'bb_tb': '56 kg | 159 cm',
+        'hb_lila': '12.0 g/dL | 25.2 cm',
+        'protein_urin': 'Negatif',
+        'resep': 'Tablet Fe 30 Tab, Kalsium, Edukasi Persalinan',
+        'catatan': 'Kehamilan trimester 3 kondisi baik, tidak ada keluhan penyerta.',
+      },
+    ],
+  ),
 ];
 
 // ─── RIVERPOD STATE NOTIFIER UNTUK SINKRONISASI PUSKESMAS & PONKESDES ────────
@@ -536,9 +660,232 @@ class PuskesmasPantauanIbuHamil extends ConsumerStatefulWidget {
   ConsumerState<PuskesmasPantauanIbuHamil> createState() => _PuskesmasPantauanIbuHamilState();
 }
 
+class _IbuHamilWilayahStats {
+  final String wilayah;
+  final int totalPatients;
+  final int affectedCount;
+  final int highRiskCount;
+  final int kekCount;
+  final int anemiaCount;
+  final double centerLat;
+  final double centerLng;
+  final List<IbuHamilModel> patients;
+
+  const _IbuHamilWilayahStats({
+    required this.wilayah,
+    required this.totalPatients,
+    required this.affectedCount,
+    required this.highRiskCount,
+    required this.kekCount,
+    required this.anemiaCount,
+    required this.centerLat,
+    required this.centerLng,
+    required this.patients,
+  });
+
+  double get percentage =>
+      totalPatients == 0 ? 0.0 : (affectedCount / totalPatients) * 100.0;
+
+  Color get severityColor {
+    if (affectedCount == 0) return const Color(0xFF2ECC71);
+    if (percentage >= 40.0 || highRiskCount > 0) return const Color(0xFFE74C3C);
+    if (percentage >= 20.0) return const Color(0xFFE67E22);
+    return const Color(0xFFF39C12);
+  }
+
+  String get severityHex {
+    if (affectedCount == 0) return '#2ECC71';
+    if (percentage >= 40.0 || highRiskCount > 0) return '#E74C3C';
+    if (percentage >= 20.0) return '#E67E22';
+    return '#F39C12';
+  }
+}
+
 class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbuHamil> {
   String _searchQuery = '';
   String _selectedFilter = 'Semua';
+  String? _selectedWilayah;
+  String _mapMode = 'all'; // 'all' | 'area' | 'risk'
+  bool _showAllWilayah = false;
+  String _province = 'JAWA TIMUR';
+  String _district = 'KABUPATEN BONDOWOSO';
+  String _subDistrict = 'SUMBER WRINGIN';
+  List<RevGeoVillageData> _revGeoVillages = [];
+  int _currentPage = 1;
+  int _itemsPerPage = 10;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRevGeoVillages();
+  }
+
+  Future<void> _loadRevGeoVillages() async {
+    final appState = ref.read(landingPageProvider);
+    final territory = await GeoBoundaryService.resolveActivePuskesmasTerritory(
+      facilityId: appState.activePuskesmasId,
+      loggedInUser: appState.loggedInUser,
+    );
+    if (!mounted) return;
+    setState(() {
+      _province = territory.province;
+      _district = territory.district;
+      _subDistrict = territory.subDistrict;
+    });
+
+    final villages = await GeoBoundaryService.fetchRegencyVillages(
+      province: _province,
+      regency: _district,
+    );
+    if (mounted && villages.isNotEmpty) {
+      setState(() {
+        _revGeoVillages = villages;
+      });
+    }
+  }
+
+  static bool _isIbuHamilBerisiko(IbuHamilModel p) {
+    return p.ksprStatus.contains('Tinggi') || p.isKek || p.isAnemia;
+  }
+
+  static String _wilayahForIbuHamil(IbuHamilModel p) {
+    final desa = p.desaBinaan.trim();
+    if (desa.isNotEmpty) return desa;
+    return extractWilayahFromAddress(p.alamat);
+  }
+
+  static bool _wilayahMatches(String a, String b) {
+    final ka = GeoBoundaryService.normalizePlaceKey(a);
+    final kb = GeoBoundaryService.normalizePlaceKey(b);
+    if (ka.isEmpty || kb.isEmpty) return false;
+    return ka == kb || ka.startsWith(kb) || kb.startsWith(ka);
+  }
+
+  List<_IbuHamilWilayahStats> _computeWilayahStats(List<IbuHamilModel> list) {
+    final districtVillages = GeoBoundaryService.filterDistrictVillages(
+      _revGeoVillages,
+      _subDistrict,
+    );
+    final seededVillages = districtVillages.isNotEmpty
+        ? districtVillages.map((v) => v.village).toList()
+        : (GeoBoundaryService.normalizePlaceKey(_subDistrict) == 'SUMBERWRINGIN'
+              ? GeoBoundaryService.defaultSumberWringinVillageNames
+              : const <String>[]);
+
+    final grouped = <String, List<IbuHamilModel>>{};
+    final keyToDisplayName = <String, String>{};
+    for (final villageName in seededVillages) {
+      final normKey = GeoBoundaryService.normalizePlaceKey(villageName);
+      if (normKey.isEmpty) continue;
+      keyToDisplayName.putIfAbsent(normKey, () => villageName);
+      grouped.putIfAbsent(villageName, () => []);
+    }
+
+    String resolveGroupName(String rawWilayah) {
+      final clean = rawWilayah.trim().isEmpty
+          ? 'Sumberwringin'
+          : rawWilayah.trim();
+      final targetKey = GeoBoundaryService.normalizePlaceKey(clean);
+      if (keyToDisplayName.containsKey(targetKey)) {
+        return keyToDisplayName[targetKey]!;
+      }
+      for (final entry in keyToDisplayName.entries) {
+        if (entry.key.startsWith(targetKey) ||
+            targetKey.startsWith(entry.key)) {
+          return entry.value;
+        }
+      }
+      keyToDisplayName[targetKey] = clean;
+      grouped.putIfAbsent(clean, () => []);
+      return clean;
+    }
+
+    for (final p in list) {
+      final w = resolveGroupName(_wilayahForIbuHamil(p));
+      grouped.putIfAbsent(w, () => []).add(p);
+    }
+
+    final stats = grouped.entries.map((entry) {
+      final patients = entry.value;
+      final total = patients.length;
+      final affected = patients.where(_isIbuHamilBerisiko).length;
+      final highRisk = patients
+          .where((p) => p.ksprStatus.contains('Tinggi'))
+          .length;
+      final kek = patients.where((p) => p.isKek).length;
+      final anemia = patients.where((p) => p.isAnemia).length;
+      final revGeoMatch = GeoBoundaryService.findVillageBoundary(
+        _revGeoVillages,
+        entry.key,
+        preferredDistrict: _subDistrict,
+      );
+      final (centerLat, centerLng) = revGeoMatch != null
+          ? (revGeoMatch.centerPoint.latitude, revGeoMatch.centerPoint.longitude)
+          : villageCenterForWilayah(entry.key);
+
+      return _IbuHamilWilayahStats(
+        wilayah: entry.key,
+        totalPatients: total,
+        affectedCount: affected,
+        highRiskCount: highRisk,
+        kekCount: kek,
+        anemiaCount: anemia,
+        centerLat: centerLat,
+        centerLng: centerLng,
+        patients: patients,
+      );
+    }).toList();
+
+    stats.sort((a, b) {
+      final pctCmp = b.percentage.compareTo(a.percentage);
+      if (pctCmp != 0) return pctCmp;
+      final affCmp = b.affectedCount.compareTo(a.affectedCount);
+      if (affCmp != 0) return affCmp;
+      final totCmp = b.totalPatients.compareTo(a.totalPatients);
+      if (totCmp != 0) return totCmp;
+      return a.wilayah.compareTo(b.wilayah);
+    });
+
+    return stats;
+  }
+
+  void _toggleWilayahFilter(String wilayah) {
+    setState(() {
+      if (_selectedWilayah != null &&
+          _selectedWilayah!.toLowerCase() == wilayah.toLowerCase()) {
+        _selectedWilayah = null;
+      } else {
+        _selectedWilayah = wilayah;
+      }
+      _currentPage = 1;
+    });
+  }
+
+  Widget _buildMapModeChip(String mode, String label, Color themeAccent) {
+    final active = _mapMode == mode;
+    return InkWell(
+      onTap: () => setState(() => _mapMode = mode),
+      borderRadius: BorderRadius.circular(100),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? themeAccent : themeAccent.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(100),
+          border: Border.all(
+            color: active ? themeAccent : themeAccent.withValues(alpha: 0.25),
+          ),
+        ),
+        child: Text(
+          label,
+          style: GoogleFonts.outfit(
+            fontSize: 9.5,
+            fontWeight: FontWeight.bold,
+            color: active ? Colors.white : themeAccent,
+          ),
+        ),
+      ),
+    );
+  }
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(landingPageProvider);
@@ -553,6 +900,27 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
     final isMobile = MediaQuery.of(context).size.width < 768;
 
     final masterList = ref.watch(ibuHamilListProvider);
+    final wilayahStats = _computeWilayahStats(masterList);
+    final totalMothers = masterList.length;
+    final highRiskMothers = masterList
+        .where((p) => p.ksprStatus.contains('Tinggi'))
+        .length;
+    final affectedMothers = masterList.where(_isIbuHamilBerisiko).length;
+    final kekMothers = masterList.where((p) => p.isKek).length;
+    final anemiaMothers = masterList.where((p) => p.isAnemia).length;
+    final trimester3Mothers = masterList
+        .where((p) => p.trimester == 'Trimester 3')
+        .length;
+    final adequateAncCount = masterList
+        .where((p) => p.jumlahKunjungan >= 4 || p.ancStatus.contains('K6'))
+        .length;
+    final ancCoveragePct = totalMothers == 0
+        ? 0.0
+        : (adequateAncCount / totalMothers) * 100.0;
+    final overallRiskPct = totalMothers == 0
+        ? 0.0
+        : (affectedMothers / totalMothers) * 100.0;
+
     final currentRole = state.loggedInRole ?? 'puskesmas';
     final isPonkesdesUser = currentRole == 'ponkesdes';
     final currentUserName = state.loggedInName ?? 'Ponkesdes Sumber Wringin';
@@ -563,17 +931,34 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
           item.nik.contains(q) ||
           item.id.toLowerCase().contains(q) ||
           item.alamat.toLowerCase().contains(q) ||
-          item.faskesPemeriksa.toLowerCase().contains(q);
+          item.faskesPemeriksa.toLowerCase().contains(q) ||
+          _wilayahForIbuHamil(item).toLowerCase().contains(q);
+
+      if (!matchesQuery) return false;
+
+      if (_selectedWilayah != null &&
+          !_wilayahMatches(_wilayahForIbuHamil(item), _selectedWilayah!)) {
+        return false;
+      }
 
       if (_selectedFilter == 'Ponkesdes Sumber Wringin') {
-        return matchesQuery && item.faskesPemeriksa.contains('Ponkesdes');
+        return item.faskesPemeriksa.contains('Ponkesdes');
       } else if (_selectedFilter == 'Risiko Tinggi') {
-        return matchesQuery && (item.ksprStatus.contains('Tinggi'));
+        return item.ksprStatus.contains('Tinggi');
       } else if (_selectedFilter == 'Trimester 3') {
-        return matchesQuery && item.trimester == 'Trimester 3';
+        return item.trimester == 'Trimester 3';
       }
-      return matchesQuery;
+      return true;
     }).toList();
+
+    final totalMomiItems = filteredList.length;
+    final totalMomiPages = math.max(1, (totalMomiItems / _itemsPerPage).ceil());
+    final safeMomiPage = _currentPage.clamp(1, totalMomiPages);
+    final momiStart = totalMomiItems == 0 ? 0 : (safeMomiPage - 1) * _itemsPerPage;
+    final momiEnd = math.min(totalMomiItems, momiStart + _itemsPerPage);
+    final paginatedList = totalMomiItems == 0
+        ? <IbuHamilModel>[]
+        : filteredList.sublist(momiStart, momiEnd);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -730,7 +1115,7 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
         // Summary Metric Cards (Collapsible - Default Closed saat Page Awal Dibuka)
         CustomCollapsibleCard(
           title: 'Ringkasan Indikator Pantauan Ibu Hamil',
-          subtitle: '4 Metrik Sasaran: Total Pasien, Risiko Tinggi (KRT/KRST), HPL Bulan Ini, dan Capaian K6 ANC',
+          subtitle: '4 Metrik Sasaran: Total Pasien, Risiko Tinggi (KRT/KRST), Trimester 3, dan Capaian ANC',
           icon: Icons.analytics_rounded,
           iconColor: themeAccent,
           cardBgColor: cardBgColor,
@@ -747,7 +1132,7 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
               border: Border.all(color: themeAccent.withValues(alpha: 0.3)),
             ),
             child: Text(
-              '42 Pasien • 4 Metrik',
+              '$totalMothers Pasien • 4 Metrik',
               style: GoogleFonts.outfit(
                 fontSize: 9.5,
                 fontWeight: FontWeight.bold,
@@ -766,7 +1151,7 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
               MetricCard(
                 icon: Icons.pregnant_woman_rounded,
                 label: 'TOTAL IBU HAMIL TERDATA',
-                count: '42 Pasien',
+                count: '$totalMothers Pasien',
                 subtitleColor: subtitleColor,
                 countColor: textColor,
                 cardBgColor: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF8FAFC),
@@ -775,7 +1160,7 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
               MetricCard(
                 icon: Icons.warning_rounded,
                 label: 'RISIKO TINGGI (KRT/KRST)',
-                count: '6 Pasien',
+                count: '$highRiskMothers Pasien',
                 subtitleColor: subtitleColor,
                 countColor: const Color(0xFFE74C3C),
                 cardBgColor: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF8FAFC),
@@ -783,8 +1168,8 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
               ),
               MetricCard(
                 icon: Icons.calendar_month_rounded,
-                label: 'HPL BULAN INI',
-                count: '8 Persalinan',
+                label: 'TRIMESTER 3 (SIAP LAHIR)',
+                count: '$trimester3Mothers Pasien',
                 subtitleColor: subtitleColor,
                 countColor: const Color(0xFF3498DB),
                 cardBgColor: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF8FAFC),
@@ -792,14 +1177,124 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
               ),
               MetricCard(
                 icon: Icons.verified_user_rounded,
-                label: 'CAPAIAN K6 ANC',
-                count: '94.2%',
+                label: 'CAKUPAN ANC ≥ K4',
+                count: '${ancCoveragePct.toStringAsFixed(1)}%',
                 subtitleColor: subtitleColor,
                 countColor: const Color(0xFF2ECC71),
                 cardBgColor: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF8FAFC),
                 borderColor: borderColor,
               ),
             ],
+          ),
+        ),
+
+        const SizedBox(height: 16),
+
+        // Collapsible Monitoring Risiko Ibu Hamil per Wilayah (KEK, Anemia, KRT/KRST)
+        CustomCollapsibleCard(
+          title: 'Monitoring Risiko Ibu Hamil & Sebaran Wilayah',
+          subtitle: 'Rasio ibu hamil berisiko (KRT/KRST, KEK LiLA < 23.5 cm, Anemia Hb < 11) per desa binaan & persentasenya',
+          icon: Icons.health_and_safety_rounded,
+          iconColor: affectedMothers > 0 ? const Color(0xFFE74C3C) : const Color(0xFF2ECC71),
+          cardBgColor: cardBgColor,
+          borderColor: borderColor,
+          textColor: textColor,
+          subtitleColor: subtitleColor,
+          accentColor: themeAccent,
+          initiallyExpanded: false,
+          previewBadge: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: (affectedMothers > 0 ? const Color(0xFFE74C3C) : const Color(0xFF2ECC71))
+                  .withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(100),
+              border: Border.all(
+                color: (affectedMothers > 0 ? const Color(0xFFE74C3C) : const Color(0xFF2ECC71))
+                    .withValues(alpha: 0.3),
+              ),
+            ),
+            child: Text(
+              '$affectedMothers/$totalMothers Berisiko (${overallRiskPct.toStringAsFixed(1)}%)',
+              style: GoogleFonts.outfit(
+                fontSize: 9.5,
+                fontWeight: FontWeight.bold,
+                color: affectedMothers > 0 ? const Color(0xFFE74C3C) : const Color(0xFF2ECC71),
+              ),
+            ),
+          ),
+          child: WilayahMonitoringPanel(
+            overviewMetrics: [
+              WilayahOverviewMetric(
+                icon: Icons.pregnant_woman_rounded,
+                label: 'TOTAL IBU HAMIL',
+                value: '$totalMothers Pasien',
+                color: textColor,
+              ),
+              WilayahOverviewMetric(
+                icon: Icons.warning_amber_rounded,
+                label: 'TERINDIKASI RISIKO',
+                value: '$affectedMothers Pasien',
+                color: const Color(0xFFE74C3C),
+              ),
+              WilayahOverviewMetric(
+                icon: Icons.percent_rounded,
+                label: 'PERSENTASE RISIKO',
+                value: '${overallRiskPct.toStringAsFixed(1)}%',
+                color: const Color(0xFFE67E22),
+              ),
+              WilayahOverviewMetric(
+                icon: Icons.monitor_heart_rounded,
+                label: 'KEK / ANEMIA',
+                value: '$kekMothers KEK • $anemiaMothers Anemia',
+                color: const Color(0xFF9B59B6),
+              ),
+            ],
+            areaSummaries: wilayahStats.map((w) {
+              final riskAddrs = w.patients
+                  .where(_isIbuHamilBerisiko)
+                  .map((p) => p.alamat)
+                  .toSet()
+                  .toList();
+              final allAddrs = w.patients.map((p) => p.alamat).toSet().toList();
+              final addrList = riskAddrs.isNotEmpty ? riskAddrs : allAddrs;
+
+              return WilayahMonitoringSummary(
+                wilayah: w.wilayah,
+                affectedCount: w.affectedCount,
+                totalCount: w.totalPatients,
+                affectedLabel: 'berisiko',
+                totalLabel: 'ibu hamil',
+                statusColor: w.severityColor,
+                addressSummary: addrList.isNotEmpty
+                    ? addrList.join('; ')
+                    : 'Desa ${w.wilayah}, Kec. $_subDistrict',
+                detailChips: [
+                  if (w.totalPatients == 0)
+                    'Belum ada pasien'
+                  else ...[
+                    if (w.highRiskCount > 0) 'KRT/KRST: ${w.highRiskCount}',
+                    if (w.kekCount > 0) 'KEK: ${w.kekCount}',
+                    if (w.anemiaCount > 0) 'Anemia: ${w.anemiaCount}',
+                    if (w.affectedCount == 0) 'Semua KRR / Sehat',
+                  ],
+                ],
+                highlightedNames: w.patients
+                    .where(_isIbuHamilBerisiko)
+                    .map((p) => p.nama)
+                    .toList(),
+              );
+            }).toList(),
+            sectionTitle: 'SEBARAN RISIKO IBU HAMIL PER WILAYAH BINAAN (TAP UNTUK FILTER)',
+            emptyMessage: 'Belum ada data pemantauan ibu hamil per wilayah.',
+            selectedWilayah: _selectedWilayah,
+            onSelectWilayah: _toggleWilayahFilter,
+            cardBgColor: cardBgColor,
+            borderColor: borderColor,
+            textColor: textColor,
+            subtitleColor: subtitleColor,
+            accentColor: themeAccent,
+            isDark: isDark,
+            isMobile: isMobile,
           ),
         ),
 
@@ -865,55 +1360,225 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
                 ],
               ),
 
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
 
-              RevGeoWilayahMapWidget(
-                initialProvince: 'JAWA TIMUR',
-                initialDistrict: 'KABUPATEN BONDOWOSO',
-                initialSubDistrict: 'SUMBER WRINGIN',
-                fieldBg: isDark ? const Color(0xFF141824) : const Color(0xFFF1F5F9),
-                textColor: textColor,
-                subtitleColor: subtitleColor,
-                borderColor: borderColor,
-                dropdownColor: isDark ? const Color(0xFF1B1B1E) : Colors.white,
-                themeAccent: themeAccent,
-                isDark: isDark,
-                isEn: state.language == 'en',
-                height: 420,
-                showOnlyMap: true,
-                markers: filteredList.map((item) {
-                  final colorHex = '#${item.ksprColor.toARGB32().toRadixString(16).substring(2)}';
-                  return {
-                    'id': item.id,
-                    'patient': item,
-                    'lat': item.latitude,
-                    'lng': item.longitude,
-                    'title': '🤰 ${item.nama} (${item.umur} th)',
-                    'subtitle': item.ksprStatus,
-                    'info': '• Usia Hamil: ${item.usiaKehamilan}\n• HPL: ${item.hpl}\n• Suami: ${item.namaSuami}',
-                    'details': '📍 ${item.alamat}',
-                    'color': colorHex,
-                  };
-                }).toList(),
-                onMarkerTap: (markerData) {
-                  final patient = markerData['patient'] as IbuHamilModel? ??
-                      filteredList.firstWhere(
-                        (p) => p.id == markerData['id'],
-                        orElse: () => filteredList.first,
+              if (wilayahStats.isNotEmpty) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _buildMapModeChip('all', 'Semua Pin + Wilayah', themeAccent),
+                    _buildMapModeChip('area', 'Ringkasan Wilayah', themeAccent),
+                    _buildMapModeChip('risk', 'Hanya Kasus Risiko/KEK', themeAccent),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              Builder(
+                builder: (context) {
+                  final mapMarkers = <Map<String, dynamic>>[];
+                  final visibleAreaStats = _selectedWilayah != null
+                      ? wilayahStats
+                            .where(
+                              (w) => _wilayahMatches(
+                                w.wilayah,
+                                _selectedWilayah!,
+                              ),
+                            )
+                            .toList()
+                      : (!_showAllWilayah && wilayahStats.length > 4
+                            ? wilayahStats.take(4).toList()
+                            : wilayahStats);
+                  final visibleAreaKeys = visibleAreaStats
+                      .map((w) => GeoBoundaryService.normalizePlaceKey(w.wilayah))
+                      .toSet();
+
+                  if (_mapMode != 'area') {
+                    final pinSource = _mapMode == 'risk'
+                        ? filteredList.where(_isIbuHamilBerisiko).toList()
+                        : filteredList;
+                    for (final item in pinSource) {
+                      final colorHex =
+                          '#${item.ksprColor.toARGB32().toRadixString(16).substring(2)}';
+                      final wilayahName = _wilayahForIbuHamil(item);
+                      final itemKey = GeoBoundaryService.normalizePlaceKey(
+                        wilayahName,
                       );
-                  _showPatientDetailModal(
-                    context,
-                    patient,
-                    cardBgColor,
-                    textColor,
-                    subtitleColor,
-                    borderColor,
-                    themeAccent,
-                    isDark,
+                      if (_selectedWilayah == null &&
+                          _mapMode != 'risk' &&
+                          visibleAreaKeys.isNotEmpty &&
+                          !visibleAreaKeys.any(
+                            (k) =>
+                                k == itemKey ||
+                                k.startsWith(itemKey) ||
+                                itemKey.startsWith(k),
+                          )) {
+                        continue;
+                      }
+                      final revGeoMatch = GeoBoundaryService.findVillageBoundary(
+                        _revGeoVillages,
+                        wilayahName,
+                        preferredDistrict: _subDistrict,
+                      );
+                      final isLegacyDefault =
+                          (item.latitude - (-7.9582)).abs() < 0.0005 &&
+                          (item.longitude - 113.9123).abs() < 0.0005;
+                      final coords = revGeoMatch != null
+                          ? (() {
+                              final pt =
+                                  GeoBoundaryService.spreadPointAroundCenter(
+                                    revGeoMatch.centerPoint,
+                                    item.nik.isNotEmpty ? item.nik : item.id,
+                                    polygons: revGeoMatch.polygons,
+                                  );
+                              return (pt.latitude, pt.longitude);
+                            })()
+                          : (isLegacyDefault
+                                ? coordinatesForWilayah(
+                                    wilayahName,
+                                    item.nik.isNotEmpty ? item.nik : item.id,
+                                  )
+                                : (item.latitude, item.longitude));
+                      mapMarkers.add({
+                        'id': item.id,
+                        'patient': item,
+                        'lat': coords.$1,
+                        'lng': coords.$2,
+                        'title': '🤰 ${item.nama} (${item.umur} th)',
+                        'subtitle': item.ksprStatus,
+                        'info':
+                            '• Usia Hamil: ${item.usiaKehamilan}<br/>• HPL: ${item.hpl}<br/>• Hb: ${item.hb} | LiLA: ${item.lila}<br/>• Suami: ${item.namaSuami}',
+                        'details': '📍 ${item.alamat}',
+                        'color': colorHex,
+                      });
+                    }
+                  }
+
+                  if (_mapMode != 'risk') {
+                    for (final w in visibleAreaStats) {
+                      final riskPatients = w.patients
+                          .where(_isIbuHamilBerisiko)
+                          .toList();
+                      final riskDetails = riskPatients
+                          .map((p) => '${p.nama} (${p.alamat})')
+                          .toList();
+                      final allAddresses = w.patients
+                          .map((p) => p.alamat)
+                          .toSet()
+                          .take(2)
+                          .join('; ');
+                      mapMarkers.add({
+                        'markerType': 'area',
+                        'areaName': w.wilayah,
+                        'lat': w.centerLat,
+                        'lng': w.centerLng,
+                        'badgeLabel':
+                            '${w.wilayah} • ${w.affectedCount}/${w.totalPatients} (${w.percentage.toStringAsFixed(0)}%)',
+                        'title': '📊 Wilayah ${w.wilayah}',
+                        'subtitle':
+                            'Berisiko: ${w.affectedCount} dari ${w.totalPatients} ibu hamil (${w.percentage.toStringAsFixed(1)}%)',
+                        'info':
+                            '• Total Ibu Hamil: ${w.totalPatients} pasien<br/>• Risiko Tinggi (KRT/KRST): ${w.highRiskCount}<br/>• KEK (LiLA < 23.5): ${w.kekCount} • Anemia: ${w.anemiaCount}',
+                        'details': riskDetails.isNotEmpty
+                            ? '⚠️ Terdampak: ${riskDetails.join(' | ')}'
+                            : (allAddresses.isNotEmpty
+                                  ? '📍 Alamat: $allAddresses'
+                                  : '📍 Wilayah Kec. $_subDistrict (${w.wilayah})'),
+                        'color': w.severityHex,
+                      });
+                    }
+                  }
+
+                  final extraAreaPolygons =
+                      <({List<List<LatLng>> polygons, Color color})>[];
+                  for (final w in visibleAreaStats) {
+                    final match = GeoBoundaryService.findVillageBoundary(
+                      _revGeoVillages,
+                      w.wilayah,
+                      preferredDistrict: _subDistrict,
+                    );
+                    if (match != null && match.polygons.isNotEmpty) {
+                      extraAreaPolygons.add((
+                        polygons: match.polygons,
+                        color: w.severityColor,
+                      ));
+                    }
+                  }
+
+                  return RevGeoWilayahMapWidget(
+                    initialProvince: _province,
+                    initialDistrict: _district,
+                    initialSubDistrict: _subDistrict,
+                    initialVillage: _selectedWilayah ?? '',
+                    fieldBg: isDark
+                        ? const Color(0xFF141824)
+                        : const Color(0xFFF1F5F9),
+                    textColor: textColor,
+                    subtitleColor: subtitleColor,
+                    borderColor: borderColor,
+                    dropdownColor: isDark
+                        ? const Color(0xFF1B1B1E)
+                        : Colors.white,
+                    themeAccent: themeAccent,
+                    isDark: isDark,
+                    isEn: state.language == 'en',
+                    height: 420,
+                    showOnlyMap: true,
+                    markers: mapMarkers,
+                    extraAreaPolygons: extraAreaPolygons,
+                    onMarkerTap: (markerData) {
+                      if (markerData['markerType'] == 'area' &&
+                          markerData['areaName'] != null) {
+                        _toggleWilayahFilter(markerData['areaName'].toString());
+                        return;
+                      }
+                      final patient = markerData['patient'] as IbuHamilModel? ??
+                          filteredList.firstWhere(
+                            (p) => p.id == markerData['id'],
+                            orElse: () => filteredList.first,
+                          );
+                      _showPatientDetailModal(
+                        context,
+                        patient,
+                        cardBgColor,
+                        textColor,
+                        subtitleColor,
+                        borderColor,
+                        themeAccent,
+                        isDark,
+                      );
+                    },
+                    onChanged: (_, _, _, _) {},
                   );
                 },
-                onChanged: (_, _, _, _) {},
               ),
+
+              if (wilayahStats.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                WilayahChipStrip(
+                  title:
+                      'RINGKASAN RISIKO PER WILAYAH BINAAN (4 PALING BERISIKO • KLIK UNTUK FILTER)',
+                  items: wilayahStats
+                      .map(
+                        (w) => WilayahChipItem(
+                          wilayah: w.wilayah,
+                          label:
+                              '${w.wilayah}: ${w.affectedCount}/${w.totalPatients} (${w.percentage.toStringAsFixed(1)}%)',
+                          color: w.severityColor,
+                        ),
+                      )
+                      .toList(),
+                  selectedWilayah: _selectedWilayah,
+                  onSelectWilayah: _toggleWilayahFilter,
+                  showAll: _showAllWilayah,
+                  onToggleShowAll: () =>
+                      setState(() => _showAllWilayah = !_showAllWilayah),
+                  textColor: textColor,
+                  subtitleColor: subtitleColor,
+                  accentColor: themeAccent,
+                ),
+              ],
             ],
           ),
         ),
@@ -938,7 +1603,10 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
                     const SizedBox(width: 10),
                     Expanded(
                       child: TextField(
-                        onChanged: (v) => setState(() => _searchQuery = v),
+                        onChanged: (v) => setState(() {
+                          _searchQuery = v;
+                          _currentPage = 1;
+                        }),
                         style: GoogleFonts.outfit(fontSize: 12, color: textColor),
                         decoration: InputDecoration(
                           hintText: 'Cari NIK, Nama Ibu Hamil, atau No. Kohort...',
@@ -971,7 +1639,12 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
                     return DropdownMenuItem(value: f, child: Text(f));
                   }).toList(),
                   onChanged: (v) {
-                    if (v != null) setState(() => _selectedFilter = v);
+                    if (v != null) {
+                      setState(() {
+                        _selectedFilter = v;
+                        _currentPage = 1;
+                      });
+                    }
                   },
                 ),
               ),
@@ -1015,16 +1688,56 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
           ],
         ),
 
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+
+        if (_selectedWilayah != null) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: themeAccent.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: themeAccent.withValues(alpha: 0.35)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.filter_alt_rounded, size: 16, color: themeAccent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Menampilkan pasien ibu hamil wilayah: $_selectedWilayah',
+                    style: GoogleFonts.outfit(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: textColor,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _toggleWilayahFilter(_selectedWilayah!),
+                  child: Text(
+                    'Tampilkan Semua',
+                    style: GoogleFonts.outfit(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.bold,
+                      color: themeAccent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ] else
+          const SizedBox(height: 4),
 
         // List of Ibu Hamil Cards
         ListView.separated(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          itemCount: filteredList.length,
+          itemCount: paginatedList.length,
           separatorBuilder: (_, _) => const SizedBox(height: 12),
           itemBuilder: (context, index) {
-            final item = filteredList[index];
+            final item = paginatedList[index];
             return Material(
               color: Colors.transparent,
               child: InkWell(
@@ -1142,9 +1855,12 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
                                   children: [
                                     Icon(Icons.pin_drop_rounded, size: 12, color: themeAccent),
                                     const SizedBox(width: 4),
-                                    Text(
-                                      item.alamat,
-                                      style: GoogleFonts.outfit(fontSize: 9.5, color: subtitleColor, fontWeight: FontWeight.w600),
+                                    Flexible(
+                                      child: Text(
+                                        item.alamat,
+                                        style: GoogleFonts.outfit(fontSize: 9.5, color: subtitleColor, fontWeight: FontWeight.w600),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
                                     const SizedBox(width: 8),
                                     Container(
@@ -1195,6 +1911,35 @@ class _PuskesmasPantauanIbuHamilState extends ConsumerState<PuskesmasPantauanIbu
               ),
             );
           },
+        ),
+        const SizedBox(height: 16),
+        Container(
+          decoration: BoxDecoration(
+            color: cardBgColor,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: borderColor),
+          ),
+          child: ReusablePagination(
+            totalItems: totalMomiItems,
+            itemsPerPage: _itemsPerPage,
+            currentPage: safeMomiPage,
+            allowedRowOptions: const [10, 25, 50, 100],
+            onPageChanged: (page) => setState(() => _currentPage = page),
+            onItemsPerPageChanged: (val) {
+              if (val != null) {
+                setState(() {
+                  _itemsPerPage = val;
+                  _currentPage = 1;
+                });
+              }
+            },
+            textColor: textColor,
+            subtitleColor: subtitleColor,
+            borderColor: borderColor,
+            inputBg: cardBgColor,
+            activeColor: themeAccent,
+            languageCode: state.language,
+          ),
         ),
       ],
     );

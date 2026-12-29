@@ -458,17 +458,19 @@ class PuskesmasSatuSehatBookkeepingService {
           .toSet()
           .toList();
       if (isValidUuid(cleanFacilityId) && niks.isNotEmpty) {
-        final userRows = await SupabaseService.client
-            .from('user')
-            .select('id, nik, satusehat_id')
-            .inFilter('nik', niks);
-        for (final row in userRows) {
-          final id = row['id']?.toString();
-          final nik = row['nik']?.toString().trim();
-          final ssId = row['satusehat_id']?.toString().trim();
-          if (ssId != null && ssId.isNotEmpty) {
-            if (nik != null && nik.isNotEmpty) userSsByNik[nik] = ssId;
-            if (id != null && id.isNotEmpty) userSsById[id] = ssId;
+        for (final nikChunk in _chunkList(niks, size: 100)) {
+          final userRows = await SupabaseService.client
+              .from('user')
+              .select('id, nik, satusehat_id')
+              .inFilter('nik', nikChunk);
+          for (final row in userRows) {
+            final id = row['id']?.toString();
+            final nik = row['nik']?.toString().trim();
+            final ssId = row['satusehat_id']?.toString().trim();
+            if (ssId != null && ssId.isNotEmpty) {
+              if (nik != null && nik.isNotEmpty) userSsByNik[nik] = ssId;
+              if (id != null && id.isNotEmpty) userSsById[id] = ssId;
+            }
           }
         }
       }
@@ -1038,20 +1040,47 @@ class PuskesmasSatuSehatBookkeepingService {
   // 5. QUERY PARSERS PER MODUL PUSKESMAS
   // ---------------------------------------------------------------------------
 
+  static List<List<T>> _chunkList<T>(List<T> items, {int size = 100}) {
+    final chunks = <List<T>>[];
+    for (var i = 0; i < items.length; i += size) {
+      final end = (i + size > items.length) ? items.length : i + size;
+      chunks.add(items.sublist(i, end));
+    }
+    return chunks;
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchAllPagedRows(
+    Future<List<dynamic>> Function(int from, int to) fetchPage, {
+    int pageSize = 1000,
+  }) async {
+    final rows = <Map<String, dynamic>>[];
+    int offset = 0;
+    while (true) {
+      final batch = await fetchPage(offset, offset + pageSize - 1);
+      final mapped = List<Map<String, dynamic>>.from(batch);
+      rows.addAll(mapped);
+      if (mapped.length < pageSize) break;
+      offset += pageSize;
+    }
+    return rows;
+  }
+
   Future<List<PuskesmasEncounterRecord>> _fetchDbMomiCareRecords({
     required String facilityId,
     required String facilityName,
   }) async {
     final List<PuskesmasEncounterRecord> list = [];
     try {
-      final queues = await SupabaseService.client
-          .schema(_chcSchema)
-          .from('momicare_queue')
-          .select()
-          .eq('facility_id', facilityId)
-          .order('created_at', ascending: false);
+      final queueList = await _fetchAllPagedRows((from, to) {
+        return SupabaseService.client
+            .schema(_chcSchema)
+            .from('momicare_queue')
+            .select()
+            .eq('facility_id', facilityId)
+            .order('created_at', ascending: false)
+            .range(from, to);
+      });
 
-      final queueList = List<Map<String, dynamic>>.from(queues);
       if (queueList.isEmpty) return [];
 
       final Map<String, Map<String, dynamic>> queueMap = {
@@ -1059,14 +1088,21 @@ class PuskesmasSatuSehatBookkeepingService {
       };
       final queueIds = queueMap.keys.toList();
 
-      final visits = await SupabaseService.client
-          .schema(_chcSchema)
-          .from('momicare_kunjungan')
-          .select('*, momicare_pemeriksaan(*), momicare_diagnosa(*)')
-          .inFilter('id_queue', queueIds)
-          .order('visit_date', ascending: false);
+      final visits = <Map<String, dynamic>>[];
+      for (final chunk in _chunkList(queueIds, size: 100)) {
+        final chunkVisits = await _fetchAllPagedRows((from, to) {
+          return SupabaseService.client
+              .schema(_chcSchema)
+              .from('momicare_kunjungan')
+              .select('*, momicare_pemeriksaan(*), momicare_diagnosa(*)')
+              .inFilter('id_queue', chunk)
+              .order('visit_date', ascending: false)
+              .range(from, to);
+        });
+        visits.addAll(chunkVisits);
+      }
 
-      for (final v in List<Map<String, dynamic>>.from(visits)) {
+      for (final v in visits) {
         final q = queueMap[v['id_queue']?.toString() ?? ''];
         if (q == null) continue;
 
@@ -1186,14 +1222,16 @@ class PuskesmasSatuSehatBookkeepingService {
   }) async {
     final List<PuskesmasEncounterRecord> list = [];
     try {
-      final queues = await SupabaseService.client
-          .schema(_chcSchema)
-          .from('vitascale_anak_queue')
-          .select()
-          .eq('facility_id', facilityId)
-          .order('created_at', ascending: false);
+      final queueList = await _fetchAllPagedRows((from, to) {
+        return SupabaseService.client
+            .schema(_chcSchema)
+            .from('vitascale_anak_queue')
+            .select()
+            .eq('facility_id', facilityId)
+            .order('created_at', ascending: false)
+            .range(from, to);
+      });
 
-      final queueList = List<Map<String, dynamic>>.from(queues);
       if (queueList.isEmpty) return [];
 
       final Map<String, Map<String, dynamic>> queueMap = {
@@ -1201,16 +1239,30 @@ class PuskesmasSatuSehatBookkeepingService {
       };
       final queueIds = queueMap.keys.toList();
 
-      final visits = await SupabaseService.client
-          .schema(_chcSchema)
-          .from('vitascale_anak_kunjungan')
-          .select(
-            '*, vitascale_anak_pemeriksaan(*), vitascale_anak_diagnosa(*)',
-          )
-          .inFilter('id_queue', queueIds)
-          .order('visit_date', ascending: false);
+      final visits = <Map<String, dynamic>>[];
+      final idChunks = _chunkList(queueIds, size: 100);
+      for (final metaGroup in _chunkList(idChunks, size: 4)) {
+        final batchResults = await Future.wait(
+          metaGroup.map((chunk) {
+            return _fetchAllPagedRows((from, to) {
+              return SupabaseService.client
+                  .schema(_chcSchema)
+                  .from('vitascale_anak_kunjungan')
+                  .select(
+                    '*, vitascale_anak_pemeriksaan(*), vitascale_anak_diagnosa(*)',
+                  )
+                  .inFilter('id_queue', chunk)
+                  .order('visit_date', ascending: false)
+                  .range(from, to);
+            });
+          }),
+        );
+        for (final r in batchResults) {
+          visits.addAll(r);
+        }
+      }
 
-      for (final v in List<Map<String, dynamic>>.from(visits)) {
+      for (final v in visits) {
         final q = queueMap[v['id_queue']?.toString() ?? ''];
         if (q == null) continue;
 

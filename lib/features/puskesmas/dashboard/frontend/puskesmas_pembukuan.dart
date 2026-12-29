@@ -1756,6 +1756,7 @@ class _PuskesmasPembukuanState extends ConsumerState<PuskesmasPembukuan> {
                       totalItems: totalItems,
                       itemsPerPage: _itemsPerPage,
                       currentPage: safePage,
+                      allowedRowOptions: const [10, 25, 50, 100],
                       onPageChanged: (page) =>
                           setState(() => _currentPage = page),
                       onItemsPerPageChanged: (val) {

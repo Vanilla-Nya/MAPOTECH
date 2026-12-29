@@ -33,6 +33,7 @@ class RevGeoWilayahMapWidget extends StatefulWidget {
   final bool isEn;
   final bool showOnlyMap;
   final List<Map<String, dynamic>>? markers;
+  final List<({List<List<LatLng>> polygons, Color color})>? extraAreaPolygons;
   final void Function(Map<String, dynamic> markerData)? onMarkerTap;
   final Function(String province, String district, String subDistrict, String village) onChanged;
 
@@ -54,6 +55,7 @@ class RevGeoWilayahMapWidget extends StatefulWidget {
     required this.isEn,
     this.showOnlyMap = false,
     this.markers,
+    this.extraAreaPolygons,
     this.onMarkerTap,
     required this.onChanged,
   });
@@ -130,13 +132,61 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
     });
   }
 
+  String _markersSignature(
+    List<Map<String, dynamic>>? markers,
+    List<({List<List<LatLng>> polygons, Color color})>? extraPolys,
+  ) {
+    final mSig = (markers ?? [])
+        .map(
+          (m) =>
+              '${m['markerType'] ?? ''}:${m['badgeLabel'] ?? m['title'] ?? ''}:${m['lat']}:${m['lng']}:${m['color'] ?? ''}',
+        )
+        .join('|');
+    final pSig = (extraPolys ?? [])
+        .map((p) => '${p.color.toARGB32()}:${p.polygons.length}')
+        .join('|');
+    return '$mSig#$pSig';
+  }
+
+  void _fitNativeCameraToData(List<List<LatLng>> basePolys) {
+    final allPoints = <LatLng>[
+      ...basePolys.expand((p) => p),
+      if (widget.extraAreaPolygons != null)
+        for (final extra in widget.extraAreaPolygons!)
+          ...extra.polygons.expand((p) => p),
+      if (widget.markers != null)
+        for (final m in widget.markers!)
+          if (double.tryParse(m['lat']?.toString() ?? '') != null &&
+              double.tryParse(m['lng']?.toString() ?? '') != null)
+            LatLng(
+              double.parse(m['lat'].toString()),
+              double.parse(m['lng'].toString()),
+            ),
+    ];
+    if (allPoints.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      try {
+        _nativeMapController.fitCamera(
+          CameraFit.bounds(
+            bounds: LatLngBounds.fromPoints(allPoints),
+            padding: const EdgeInsets.all(44),
+          ),
+        );
+      } catch (_) {}
+    });
+  }
+
   @override
   void didUpdateWidget(covariant RevGeoWilayahMapWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.initialProvince != oldWidget.initialProvince ||
+    final locationChanged =
+        widget.initialProvince != oldWidget.initialProvince ||
         widget.initialDistrict != oldWidget.initialDistrict ||
         widget.initialSubDistrict != oldWidget.initialSubDistrict ||
-        widget.initialVillage != oldWidget.initialVillage) {
+        widget.initialVillage != oldWidget.initialVillage;
+
+    if (locationChanged) {
       setState(() {
         _selectedProvince = widget.initialProvince;
         _selectedRegency = widget.initialDistrict;
@@ -146,6 +196,14 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
       if (!kIsWeb) {
         _fetchRevGeoBoundary();
       }
+      return;
+    }
+
+    if (!kIsWeb &&
+        _isMapLazyReady &&
+        _markersSignature(widget.markers, widget.extraAreaPolygons) !=
+            _markersSignature(oldWidget.markers, oldWidget.extraAreaPolygons)) {
+      _fitNativeCameraToData(_nativeBoundaryPolygons);
     }
   }
 
@@ -180,6 +238,7 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
         province: _selectedProvince.isNotEmpty ? _selectedProvince : 'Jawa Timur',
         regency: _selectedRegency.isNotEmpty ? _selectedRegency : 'Bondowoso',
         subDistrict: _selectedDistrict.isNotEmpty ? _selectedDistrict : 'Sumber Wringin',
+        village: _selectedVillage,
       );
 
       if (mounted) {
@@ -190,19 +249,7 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
         });
 
         if (result.polygons.isNotEmpty) {
-          final allPoints = result.polygons.expand((p) => p).toList();
-          if (allPoints.isNotEmpty) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              try {
-                _nativeMapController.fitCamera(
-                  CameraFit.bounds(
-                    bounds: LatLngBounds.fromPoints(allPoints),
-                    padding: const EdgeInsets.all(40),
-                  ),
-                );
-              } catch (_) {}
-            });
-          }
+          _fitNativeCameraToData(result.polygons);
         }
       }
     } catch (e) {
@@ -216,37 +263,45 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
 
   Widget _buildNativeFlutterMap() {
     final targetColor = _hexToColor(_highlightColorHex);
-    final center = _nativeCentroid ?? const LatLng(-7.973, 113.880);
+    final center = _nativeCentroid ?? const LatLng(-7.9848, 113.9940);
 
-    final List<Marker> flutterMarkers = [];
+    final List<Marker> patientMarkers = [];
+    final List<Marker> areaMarkers = [];
+    final int areaMarkerCount = (widget.markers ?? [])
+        .where((m) => m['markerType'] == 'area')
+        .length;
+    final bool hasAreaMarkers = areaMarkerCount > 0;
+    final bool isMultiAreaOverview = areaMarkerCount > 1;
 
-    // Sub-district centroid marker
-    flutterMarkers.add(
-      Marker(
-        point: center,
-        width: 44,
-        height: 44,
-        child: Container(
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                color: targetColor.withValues(alpha: 0.4),
-                blurRadius: 10,
-                spreadRadius: 2,
-              ),
-            ],
-          ),
-          child: Icon(
-            Icons.location_on_rounded,
-            color: targetColor,
-            size: 40,
+    if (!hasAreaMarkers) {
+      // Sub-district centroid marker (disembunyikan bila sudah ada badge wilayah)
+      patientMarkers.add(
+        Marker(
+          point: center,
+          width: 44,
+          height: 44,
+          child: Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: targetColor.withValues(alpha: 0.4),
+                  blurRadius: 10,
+                  spreadRadius: 2,
+                ),
+              ],
+            ),
+            child: Icon(
+              Icons.location_on_rounded,
+              color: targetColor,
+              size: 40,
+            ),
           ),
         ),
-      ),
-    );
+      );
+    }
 
-    // Patient pins from widget.markers
+    // Patient pins & Area Summary markers from widget.markers
     if (widget.markers != null && widget.markers!.isNotEmpty) {
       for (final m in widget.markers!) {
         final lat = double.tryParse(m['lat']?.toString() ?? '');
@@ -261,73 +316,205 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
               .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
               .trim();
           final titleStr = (m['title'] ?? 'Pasien').toString();
-          final tooltipMsg = '$titleStr\n$cleanInfo\n👉 Klik untuk detail pasien';
+          final tooltipMsg = '$titleStr\n$cleanInfo\n👉 Klik untuk detail';
 
-          flutterMarkers.add(
-            Marker(
-              point: LatLng(lat, lng),
-              width: 42,
-              height: 42,
-              child: GestureDetector(
-                onTap: () {
-                  setState(() {
-                    _activeSelectedMarker = m;
-                  });
-                  widget.onMarkerTap?.call(m);
-                },
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: Tooltip(
-                    message: tooltipMsg,
-                    preferBelow: false,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1E293B).withValues(alpha: 0.95),
-                      borderRadius: BorderRadius.circular(10),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.25),
-                          blurRadius: 8,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
-                    ),
-                    textStyle: GoogleFonts.outfit(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      height: 1.4,
-                    ),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: pinColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2.5),
-                        boxShadow: [
-                          BoxShadow(
-                            color: pinColor.withValues(alpha: 0.4),
-                            blurRadius: 8,
-                            spreadRadius: 2,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
+          final isAreaMarker = m['markerType'] == 'area';
+          final badgeLabel = (m['badgeLabel'] ?? titleStr).toString();
+
+          final marker = Marker(
+            point: LatLng(lat, lng),
+            width: isAreaMarker ? (isMultiAreaOverview ? 148 : 176) : 34,
+            height: isAreaMarker ? (isMultiAreaOverview ? 26 : 56) : 34,
+            alignment: isAreaMarker && !isMultiAreaOverview
+                ? Alignment.topCenter
+                : Alignment.center,
+            child: GestureDetector(
+              onTap: () {
+                setState(() {
+                  _activeSelectedMarker = m;
+                });
+                widget.onMarkerTap?.call(m);
+              },
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: Tooltip(
+                  message: tooltipMsg,
+                  preferBelow: false,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1E293B).withValues(alpha: 0.95),
+                    borderRadius: BorderRadius.circular(10),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.25),
+                        blurRadius: 8,
+                        offset: const Offset(0, 3),
                       ),
-                      child: const Center(
-                        child: Icon(
-                          Icons.person_pin_circle_rounded,
-                          color: Colors.white,
-                          size: 22,
-                        ),
-                      ),
-                    ),
+                    ],
                   ),
+                  textStyle: GoogleFonts.outfit(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    height: 1.4,
+                  ),
+                  child: isAreaMarker
+                      ? (isMultiAreaOverview
+                            ? Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: pinColor,
+                                  borderRadius: BorderRadius.circular(100),
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 1.6,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: pinColor.withValues(alpha: 0.38),
+                                      blurRadius: 6,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: const BoxDecoration(
+                                        color: Colors.white,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        badgeLabel,
+                                        style: GoogleFonts.outfit(
+                                          color: Colors.white,
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: pinColor,
+                                      borderRadius: BorderRadius.circular(100),
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 2,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: pinColor.withValues(
+                                            alpha: 0.42,
+                                          ),
+                                          blurRadius: 8,
+                                          spreadRadius: 1,
+                                          offset: const Offset(0, 3),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        const Icon(
+                                          Icons.analytics_rounded,
+                                          color: Colors.white,
+                                          size: 12,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Flexible(
+                                          child: Text(
+                                            badgeLabel,
+                                            style: GoogleFonts.outfit(
+                                              color: Colors.white,
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Container(
+                                    width: 2,
+                                    height: 6,
+                                    color: Colors.white,
+                                  ),
+                                  Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: BoxDecoration(
+                                      color: pinColor,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 2,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ))
+                      : Container(
+                          decoration: BoxDecoration(
+                            color: pinColor,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2.2),
+                            boxShadow: [
+                              BoxShadow(
+                                color: pinColor.withValues(alpha: 0.4),
+                                blurRadius: 8,
+                                spreadRadius: 1.5,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: const Center(
+                            child: Icon(
+                              Icons.person_pin_circle_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                          ),
+                        ),
                 ),
               ),
             ),
           );
+
+          if (isAreaMarker) {
+            areaMarkers.add(marker);
+          } else {
+            patientMarkers.add(marker);
+          }
         }
       }
     }
+
+    // Render patient pins underneath, and area summary pills on top
+    final List<Marker> flutterMarkers = [...patientMarkers, ...areaMarkers];
 
     return Stack(
       children: [
@@ -351,12 +538,27 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
                 polygons: _nativeBoundaryPolygons.map((polyPoints) {
                   return Polygon(
                     points: polyPoints,
-                    color: targetColor.withValues(alpha: 0.25),
+                    color: targetColor.withValues(alpha: 0.16),
                     borderColor: targetColor,
-                    borderStrokeWidth: 3.5,
+                    borderStrokeWidth: 2.5,
                     isFilled: true,
                   );
                 }).toList(),
+              ),
+            if (widget.extraAreaPolygons != null &&
+                widget.extraAreaPolygons!.isNotEmpty)
+              PolygonLayer(
+                polygons: [
+                  for (final extra in widget.extraAreaPolygons!)
+                    for (final polyPoints in extra.polygons)
+                      Polygon(
+                        points: polyPoints,
+                        color: extra.color.withValues(alpha: 0.22),
+                        borderColor: extra.color,
+                        borderStrokeWidth: 2.5,
+                        isFilled: true,
+                      ),
+                ],
               ),
             MarkerLayer(markers: flutterMarkers),
           ],
@@ -398,7 +600,9 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
-                        Icons.pregnant_woman_rounded,
+                        _activeSelectedMarker!['markerType'] == 'area'
+                            ? Icons.analytics_rounded
+                            : Icons.pregnant_woman_rounded,
                         color: _hexToColor(_activeSelectedMarker!['color']?.toString() ?? '#E91E63'),
                         size: 20,
                       ),
@@ -555,10 +759,39 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
     final cleanProv = _cleanRegion(_selectedProvince);
     final cleanReg = _cleanRegion(_selectedRegency);
     final cleanDist = _cleanRegion(_selectedDistrict);
+    final cleanVill = _cleanRegion(_selectedVillage);
     final colorHex = _highlightColorHex;
     final isDark = widget.isDark;
 
-    final markersJson = jsonEncode(widget.markers ?? []);
+    final sanitizedMarkers = (widget.markers ?? []).map((m) {
+      return <String, dynamic>{
+        if (m['lat'] != null) 'lat': m['lat'],
+        if (m['lng'] != null) 'lng': m['lng'],
+        if (m['title'] != null) 'title': m['title'].toString(),
+        if (m['subtitle'] != null) 'subtitle': m['subtitle'].toString(),
+        if (m['info'] != null) 'info': m['info'].toString(),
+        if (m['details'] != null) 'details': m['details'].toString(),
+        if (m['color'] != null) 'color': m['color'].toString(),
+        if (m['markerType'] != null) 'markerType': m['markerType'].toString(),
+        if (m['badgeLabel'] != null) 'badgeLabel': m['badgeLabel'].toString(),
+        if (m['areaName'] != null) 'areaName': m['areaName'].toString(),
+      };
+    }).toList();
+    final markersJson = jsonEncode(sanitizedMarkers);
+
+    final sanitizedExtraPolys = (widget.extraAreaPolygons ?? []).map((extra) {
+      final hex = '#${extra.color.toARGB32().toRadixString(16).substring(2)}';
+      return <String, dynamic>{
+        'color': hex,
+        'rings': extra.polygons
+            .map(
+              (ring) =>
+                  ring.map((pt) => [pt.latitude, pt.longitude]).toList(),
+            )
+            .toList(),
+      };
+    }).toList();
+    final extraPolysJson = jsonEncode(sanitizedExtraPolys);
 
     final htmlContent = '''
 <!DOCTYPE html>
@@ -669,7 +902,11 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
         .trim();
     }
 
-    async function loadDistrictBoundary(provName, regName, distName, hexColor) {
+    function normKey(str) {
+      return cleanName(str).replace(/[^A-Z0-9]/g, '');
+    }
+
+    async function loadDistrictBoundary(provName, regName, distName, villName, hexColor) {
       if (!provName || !regName || !distName) return;
 
       const targetColor = hexColor || '#E91E63';
@@ -680,7 +917,7 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
         
         const targetProv = provList.find(p => cleanName(p.name) === cleanName(provName));
         if (!targetProv) {
-          return searchNominatimFallback(distName + ', ' + regName);
+          return searchNominatimFallback((villName ? villName + ', ' : '') + distName + ', ' + regName);
         }
 
         const regRes = await fetch('https://revgeo.relvastudio.com/provinces/' + targetProv.folderName + '.json');
@@ -688,18 +925,40 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
         
         const targetReg = regData.districts.find(r => cleanName(r.name) === cleanName(regName));
         if (!targetReg) {
-          return searchNominatimFallback(distName + ', ' + regName);
+          return searchNominatimFallback((villName ? villName + ', ' : '') + distName + ', ' + regName);
         }
 
         const dataRes = await fetch('https://revgeo.relvastudio.com/provinces/' + targetProv.folderName + '/' + targetReg.folderName + '/data.json');
         const geoJsonData = await dataRes.json();
 
         let districtData = null;
-        if (geoJsonData.type === 'FeatureCollection' && geoJsonData.features) {
-          const matchedFeature = geoJsonData.features.find(f => {
+        const featureList = Array.isArray(geoJsonData)
+          ? geoJsonData
+          : (geoJsonData && Array.isArray(geoJsonData.features) ? geoJsonData.features : null);
+        if (villName && featureList) {
+          const targetVillKey = normKey(villName);
+          let matchedVillage = null;
+          for (const f of featureList) {
+            const subFeats = Array.isArray(f.features) ? f.features : [f];
+            for (const sf of subFeats) {
+              const p = sf.properties || {};
+              const vKey = normKey(p.village || p.NAMOBJ || p.WADMKD || '');
+              if (vKey && (vKey === targetVillKey || vKey.startsWith(targetVillKey) || targetVillKey.startsWith(vKey))) {
+                matchedVillage = sf;
+                break;
+              }
+            }
+            if (matchedVillage) break;
+          }
+          if (matchedVillage) {
+            districtData = matchedVillage;
+          }
+        }
+        if (!districtData && featureList) {
+          const matchedFeature = featureList.find(f => {
             const props = f.properties || (f.features && f.features[0] && f.features[0].properties) || {};
             const dName = props.district || props.NAMOBJ || props.WADMKC || f.name || '';
-            return cleanName(dName) === cleanName(distName);
+            return normKey(dName) === normKey(distName);
           });
           if (matchedFeature) {
             districtData = matchedFeature;
@@ -752,13 +1011,34 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
       } catch (e) {}
     }
 
-    loadDistrictBoundary("${cleanProv.replaceAll('"', '')}", "${cleanReg.replaceAll('"', '')}", "${cleanDist.replaceAll('"', '')}", "$colorHex");
+    loadDistrictBoundary("${cleanProv.replaceAll('"', '')}", "${cleanReg.replaceAll('"', '')}", "${cleanDist.replaceAll('"', '')}", "${cleanVill.replaceAll('"', '')}", "$colorHex");
+
+    // Render Extra Monitored Village Polygons
+    const extraPolysData = $extraPolysJson;
+    if (Array.isArray(extraPolysData)) {
+      extraPolysData.forEach(ep => {
+        if (Array.isArray(ep.rings)) {
+          ep.rings.forEach(ring => {
+            if (Array.isArray(ring) && ring.length >= 3) {
+              L.polygon(ring, {
+                color: ep.color || '#1ABC9C',
+                weight: 2.5,
+                fillColor: ep.color || '#1ABC9C',
+                fillOpacity: 0.22
+              }).addTo(map);
+            }
+          });
+        }
+      });
+    }
 
     // Render Patient Pins
     const rawMarkersData = $markersJson;
     window.hasMarkerBounds = false;
     if (Array.isArray(rawMarkersData) && rawMarkersData.length > 0) {
       const markerBounds = [];
+      const areaCount = rawMarkersData.filter(x => x.markerType === 'area').length;
+      const isMultiArea = areaCount > 1;
       rawMarkersData.forEach(m => {
         if (m.lat && m.lng) {
           const lat = parseFloat(m.lat);
@@ -766,20 +1046,51 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
           const color = m.color || '#E91E63';
           markerBounds.push([lat, lng]);
 
-          const pinIcon = L.divIcon({
-            className: 'custom-patient-pin',
-            html: `
-              <div class="custom-pin-container">
-                <div class="custom-pin-pulse" style="background-color: \${color};"></div>
-                <div class="custom-pin-body" style="background-color: \${color};">
-                  <div class="custom-pin-dot"></div>
-                </div>
-              </div>
-            `,
-            iconSize: [32, 32],
-            iconAnchor: [16, 32],
-            popupAnchor: [0, -32]
-          });
+          const isArea = m.markerType === 'area';
+          const pinIcon = isArea
+            ? (isMultiArea
+                ? L.divIcon({
+                    className: 'custom-area-pin',
+                    html: `
+                      <div style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;background-color:\${color};color:#ffffff;border:1.5px solid #ffffff;box-shadow:0 3px 8px rgba(0,0,0,0.3);font-family:system-ui,-apple-system,sans-serif;font-size:9.5px;font-weight:800;white-space:nowrap;transform:translate(-50%,-50%);">
+                        <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#ffffff;"></span>
+                        <span>\${m.badgeLabel || m.title || 'Wilayah'}</span>
+                      </div>
+                    `,
+                    iconSize: [0, 0],
+                    iconAnchor: [0, 0],
+                    popupAnchor: [0, -14]
+                  })
+                : L.divIcon({
+                    className: 'custom-area-pin',
+                    html: `
+                      <div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">
+                        <div style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background-color:\${color};color:#ffffff;border:2px solid #ffffff;box-shadow:0 4px 12px rgba(0,0,0,0.32);font-family:system-ui,-apple-system,sans-serif;font-size:11px;font-weight:800;white-space:nowrap;">
+                          <span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#ffffff;"></span>
+                          <span>\${m.badgeLabel || m.title || 'Wilayah'}</span>
+                        </div>
+                        <div style="width:2px;height:6px;background:#ffffff;"></div>
+                        <div style="width:10px;height:10px;border-radius:50%;background:\${color};border:2px solid #ffffff;"></div>
+                      </div>
+                    `,
+                    iconSize: [0, 0],
+                    iconAnchor: [0, -5],
+                    popupAnchor: [0, -40]
+                  }))
+            : L.divIcon({
+                className: 'custom-patient-pin',
+                html: `
+                  <div class="custom-pin-container">
+                    <div class="custom-pin-pulse" style="background-color: \${color};"></div>
+                    <div class="custom-pin-body" style="background-color: \${color};">
+                      <div class="custom-pin-dot"></div>
+                    </div>
+                  </div>
+                `,
+                iconSize: [32, 32],
+                iconAnchor: [16, 32],
+                popupAnchor: [0, -32]
+              });
 
           const popupHtml = `
             <div style="font-family: system-ui, -apple-system, sans-serif; padding: 6px 8px; min-width: 190px;">
@@ -790,7 +1101,7 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
             </div>
           `;
 
-          L.marker([lat, lng], { icon: pinIcon })
+          L.marker([lat, lng], { icon: pinIcon, zIndexOffset: isArea ? 1000 : 0 })
             .addTo(map)
             .bindPopup(popupHtml);
         }
@@ -834,15 +1145,17 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
               opacity: _isMapLazyReady ? 1.0 : 0.0,
               duration: const Duration(milliseconds: 320),
               curve: Curves.easeOutCubic,
-              child: KeyedSubtree(
-                key: ValueKey('map_key_${_selectedProvince}_${_selectedRegency}_${_selectedDistrict}_${_highlightColorHex}_${widget.markers?.length ?? 0}_${widget.markers.hashCode}_$_refreshKey'),
-                child: kIsWeb
-                    ? buildWebMapWidget(
+              child: kIsWeb
+                  ? KeyedSubtree(
+                      key: ValueKey(
+                        'map_key_${_selectedProvince}_${_selectedRegency}_${_selectedDistrict}_${_selectedVillage}_${_highlightColorHex}_${_markersSignature(widget.markers, widget.extraAreaPolygons)}_$_refreshKey',
+                      ),
+                      child: buildWebMapWidget(
                         mapUrl: _buildCleanLeafletHtmlDataUri(),
                         isDark: widget.isDark,
-                      )
-                    : _buildNativeFlutterMap(),
-              ),
+                      ),
+                    )
+                  : _buildNativeFlutterMap(),
             ),
 
           // ── Lazy Loading Skeleton & 1-100% Progress Bar (Eliminates Initial Open Lag) ──
@@ -911,9 +1224,11 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
                     Icon(Icons.pin_drop_rounded, size: 14, color: widget.themeAccent),
                     const SizedBox(width: 6),
                     Text(
-                      isDistrictSelected
-                          ? 'Kecamatan $cleanDistName, ${_cleanRegion(_selectedRegency)}'
-                          : 'Peta Wilayah Puskesmas',
+                      _cleanRegion(_selectedVillage).isNotEmpty
+                          ? 'Desa ${_cleanRegion(_selectedVillage)} • Kec. $cleanDistName'
+                          : (isDistrictSelected
+                                ? 'Kecamatan $cleanDistName, ${_cleanRegion(_selectedRegency)}'
+                                : 'Peta Wilayah Puskesmas'),
                       style: GoogleFonts.outfit(
                         fontSize: 10,
                         fontWeight: FontWeight.w900,
@@ -1046,7 +1361,7 @@ class _RevGeoWilayahMapWidgetState extends State<RevGeoWilayahMapWidget> {
             initialDistrict: _selectedRegency,
             initialSubDistrict: _selectedDistrict,
             initialVillage: _selectedVillage,
-            showVillage: false,
+            showVillage: true,
             fieldBg: widget.isDark ? const Color(0xFF1B1B1E) : Colors.white,
             textColor: widget.textColor,
             subtitleColor: widget.subtitleColor,

@@ -35,4 +35,5 @@ export 'formatted_markdown_text.dart';
 export 'medical_letter_preview_dialog.dart';
 export 'letter_verification_page.dart';
 export 'segera_hadir_mockup.dart';
+export 'wilayah_monitoring_panel.dart';
 export 'package:mapotech/shared/l10n/app_translations.dart';

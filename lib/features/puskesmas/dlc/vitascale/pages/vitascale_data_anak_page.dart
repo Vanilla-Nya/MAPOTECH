@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:mapotech/features/landing/landing_page_data.dart';
+import 'package:mapotech/shared/geo_boundary_service.dart';
 import 'package:mapotech/shared/widgets/ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../data/vitascale_models.dart';
 import '../data/vitascale_repository.dart';
+import '../data/wilayah_monitoring_models.dart';
 import '../vitascale_dlc_gate.dart';
 import '../widgets/vitascale_child_map_card.dart';
 import 'vitascale_child_history_page.dart';
@@ -31,21 +34,157 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
   String _searchQuery = '';
   String _selectedFilter = 'Semua';
   List<ChildProfile> _children = [];
+  List<ChildMonitoringItem> _monitoringItems = [];
+  List<WilayahStuntingStats> _wilayahStats = [];
+  List<RevGeoVillageData> _revGeoVillages = [];
+  Map<String, ChildMonitoringItem> _monitoringByKey = {};
+  String _province = 'JAWA TIMUR';
+  String _district = 'KABUPATEN BONDOWOSO';
+  String _subDistrict = 'SUMBER WRINGIN';
+  String? _selectedWilayah;
   bool _isLoading = true;
+  bool _isLoadingMonitoring = true;
   ChildProfile? _selectedChildForHistory;
+  int _currentPage = 1;
+  int _itemsPerPage = 10;
+  int _totalItems = 0;
+  int _totalAll = 0;
+  int _balitaCount = 0;
+  int _under24Count = 0;
+  int _over24Count = 0;
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
     _loadChildren();
+    _loadMonitoring();
   }
 
-  Future<void> _loadChildren() async {
-    setState(() => _isLoading = true);
-    final results = await _repository.searchChildren(query: _searchQuery);
+  Future<void> _loadMonitoring() async {
+    if (mounted) setState(() => _isLoadingMonitoring = true);
+    final appState = ref.read(landingPageProvider);
+    final facilityId = appState.activePuskesmasId;
+
+    final territoryFuture = GeoBoundaryService.resolveActivePuskesmasTerritory(
+      facilityId: facilityId,
+      loggedInUser: appState.loggedInUser,
+    );
+    final itemsFuture = _repository.fetchChildrenMonitoringSnapshot(
+      facilityId: facilityId,
+    );
+
+    final territory = await territoryFuture;
+    if (!mounted) return;
+    setState(() {
+      _province = territory.province;
+      _district = territory.district;
+      _subDistrict = territory.subDistrict;
+    });
+
+    final villagesFuture = GeoBoundaryService.fetchRegencyVillages(
+      province: _province,
+      regency: _district,
+    ).then((villages) {
+      if (mounted && villages.isNotEmpty) {
+        setState(() {
+          _revGeoVillages = villages;
+          if (_wilayahStats.isEmpty) {
+            _wilayahStats = aggregateChildStuntingByWilayah(
+              _monitoringItems,
+              revGeoVillages: villages,
+              scopeDistrict: _subDistrict,
+            );
+          }
+        });
+      }
+      return villages;
+    });
+
+    final results = await Future.wait<dynamic>([itemsFuture, villagesFuture]);
+    if (!mounted) return;
+
+    final items = results[0] as List<ChildMonitoringItem>;
+    final villages = results[1] as List<RevGeoVillageData>;
+    final byKey = <String, ChildMonitoringItem>{};
+    for (final item in items) {
+      if (item.child.id.isNotEmpty) byKey[item.child.id] = item;
+      if (item.child.nik.isNotEmpty && item.child.nik != '-') {
+        byKey[item.child.nik] = item;
+      }
+    }
+
+    setState(() {
+      _monitoringItems = items;
+      _revGeoVillages = villages.isNotEmpty ? villages : _revGeoVillages;
+      _wilayahStats = aggregateChildStuntingByWilayah(
+        items,
+        revGeoVillages: _revGeoVillages,
+        scopeDistrict: _subDistrict,
+      );
+      _monitoringByKey = byKey;
+      _isLoadingMonitoring = false;
+    });
+  }
+
+  void _toggleWilayahFilter(String wilayah) {
+    setState(() {
+      if (_selectedWilayah != null &&
+          _selectedWilayah!.toLowerCase() == wilayah.toLowerCase()) {
+        _selectedWilayah = null;
+      } else {
+        _selectedWilayah = wilayah;
+      }
+    });
+    _loadChildren(resetPage: true);
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadChildren({bool resetPage = false}) async {
+    if (resetPage) {
+      _currentPage = 1;
+    }
+    if (mounted) setState(() => _isLoading = true);
+
+    final facilityId = ref.read(landingPageProvider).activePuskesmasId;
+    final effectiveQuery = _searchQuery.trim().isNotEmpty
+        ? _searchQuery
+        : (_selectedWilayah ?? '');
+    var res = await _repository.fetchChildrenPage(
+      facilityId: facilityId,
+      query: effectiveQuery,
+      ageFilter: _selectedFilter,
+      page: _currentPage,
+      pageSize: _itemsPerPage,
+    );
+
+    final totalPages = res.totalCount == 0
+        ? 1
+        : (res.totalCount / _itemsPerPage).ceil();
+    if (_currentPage > totalPages) {
+      _currentPage = totalPages;
+      res = await _repository.fetchChildrenPage(
+        facilityId: facilityId,
+        query: effectiveQuery,
+        ageFilter: _selectedFilter,
+        page: _currentPage,
+        pageSize: _itemsPerPage,
+      );
+    }
+
     if (mounted) {
       setState(() {
-        _children = results;
+        _children = res.items;
+        _totalItems = res.totalCount;
+        _totalAll = res.totalAll;
+        _balitaCount = res.balitaCount;
+        _under24Count = res.under24Count;
+        _over24Count = res.over24Count;
         _isLoading = false;
       });
     }
@@ -69,6 +208,7 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
             );
             _children.insert(0, newChild);
           });
+          _loadMonitoring();
           CustomSnackbar.success(
             context,
             'Pasien balita ${newChild.name} (NIK: ${newChild.nik}) berhasil didaftarkan ke faskes Puskesmas ini.',
@@ -230,18 +370,11 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
     final isDark = state.appearance == 'dark';
     final isEn = state.language == 'en';
 
-    final filtered = _children.where((c) {
-      if (_selectedFilter == 'Balita < 5 Thn') {
-        return c.isBalita;
-      } else if (_selectedFilter == 'Bayi < 24 Bln') {
-        return c.isUnder24Months;
-      } else if (_selectedFilter == 'Anak ≥ 24 Bln') {
-        return !c.isUnder24Months;
-      }
-      return true;
-    }).toList();
-
-    final balitaCount = _children.where((c) => c.isBalita).length;
+    final filtered = _children;
+    final totalBadgeCount = _totalAll > 0 ? _totalAll : filtered.length;
+    final balitaCount = _balitaCount;
+    final under24Count = _under24Count;
+    final over24Count = _over24Count;
 
     return VitaScaleDlcGate(
       menuTitle: 'Data Anak & Bayi (0–12 Tahun)',
@@ -335,7 +468,55 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
               ),
             ),
 
-            const SizedBox(height: 18),
+            const SizedBox(height: 12),
+            if (_selectedWilayah != null) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1ABC9C).withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: const Color(0xFF1ABC9C).withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.filter_alt_rounded,
+                      size: 16,
+                      color: Color(0xFF1ABC9C),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Menampilkan pasien wilayah: $_selectedWilayah',
+                        style: GoogleFonts.outfit(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: textColor,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => _toggleWilayahFilter(_selectedWilayah!),
+                      child: Text(
+                        'Tampilkan Semua',
+                        style: GoogleFonts.outfit(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: const Color(0xFF1ABC9C),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ] else
+              const SizedBox(height: 6),
 
             // Collapsible Summary Metric Cards (4 Cards - Default Closed saat Page Awal Dibuka)
             CustomCollapsibleCard(
@@ -364,7 +545,7 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                   ),
                 ),
                 child: Text(
-                  '${_children.length} Anak • 4 Metrik',
+                  '$totalBadgeCount Anak • 4 Metrik',
                   style: GoogleFonts.outfit(
                     fontSize: 9.5,
                     fontWeight: FontWeight.bold,
@@ -383,7 +564,7 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                   MetricCard(
                     icon: Icons.child_friendly_rounded,
                     label: 'TOTAL PASIEN ANAK',
-                    count: '${_children.length} Anak ($balitaCount Balita)',
+                    count: '$totalBadgeCount Anak ($balitaCount Balita)',
                     subtitleColor: subtitleColor,
                     countColor: textColor,
                     cardBgColor: isDark
@@ -394,8 +575,7 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                   MetricCard(
                     icon: Icons.crib_rounded,
                     label: 'BAYI < 24 BULAN (PB)',
-                    count:
-                        '${_children.where((c) => c.isUnder24Months).length} Bayi',
+                    count: '$under24Count Bayi',
                     subtitleColor: subtitleColor,
                     countColor: const Color(0xFF3498DB),
                     cardBgColor: isDark
@@ -406,8 +586,7 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                   MetricCard(
                     icon: Icons.accessibility_new_rounded,
                     label: 'ANAK ≥ 24 BULAN (TB)',
-                    count:
-                        '${_children.where((c) => !c.isUnder24Months).length} Anak',
+                    count: '$over24Count Anak',
                     subtitleColor: subtitleColor,
                     countColor: const Color(0xFFE67E22),
                     cardBgColor: isDark
@@ -430,11 +609,169 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
               ),
             ),
 
+            const SizedBox(height: 16),
+
+            // Collapsible Monitoring Stunting & Sebaran Wilayah
+            Builder(
+              builder: (context) {
+                final totalMonitored = _monitoringItems.length;
+                final totalStunted = _monitoringItems
+                    .where((e) => e.isStunting)
+                    .length;
+                final totalSevere = _monitoringItems
+                    .where((e) => e.isSevereStunting)
+                    .length;
+                final totalMild = (totalStunted - totalSevere).clamp(
+                  0,
+                  totalMonitored,
+                );
+                final overallPct = totalMonitored == 0
+                    ? 0.0
+                    : (totalStunted / totalMonitored) * 100.0;
+                final impactedAreas = _wilayahStats
+                    .where((w) => w.stuntingCount > 0)
+                    .length;
+                final badgeColor = totalStunted > 0
+                    ? const Color(0xFFE74C3C)
+                    : const Color(0xFF27AE60);
+
+                final areaSummaries = _wilayahStats.map((w) {
+                  final impactedAddrs = w.items
+                      .where((i) => i.isStunting)
+                      .map((i) => i.child.address)
+                      .toSet()
+                      .toList();
+                  final allAddrs = w.items
+                      .map((i) => i.child.address)
+                      .toSet()
+                      .toList();
+                  final addrList = impactedAddrs.isNotEmpty
+                      ? impactedAddrs
+                      : allAddrs;
+
+                  return WilayahMonitoringSummary(
+                    wilayah: w.wilayah,
+                    affectedCount: w.stuntingCount,
+                    totalCount: w.totalChildren,
+                    affectedLabel: 'stunting',
+                    totalLabel: 'anak',
+                    statusColor: w.severityColor,
+                    addressSummary: addrList.isNotEmpty
+                        ? addrList.join('; ')
+                        : 'Desa ${w.wilayah}, Kec. $_subDistrict',
+                    detailChips: [
+                      if (w.totalChildren == 0)
+                        'Belum ada pasien'
+                      else ...[
+                        if (w.severeStuntingCount > 0)
+                          'Sangat Pendek: ${w.severeStuntingCount}',
+                        if (w.mildStuntingCount > 0)
+                          'Pendek: ${w.mildStuntingCount}',
+                        'Normal: ${w.normalCount}',
+                      ],
+                    ],
+                    highlightedNames: w.items
+                        .where((i) => i.isStunting)
+                        .map((i) => i.child.name)
+                        .toList(),
+                  );
+                }).toList();
+
+                return CustomCollapsibleCard(
+                  title: 'Monitoring Stunting & Sebaran Wilayah',
+                  subtitle:
+                      'Rasio kasus stunting per wilayah (dari berapa anak, yang terdampak & persentase)',
+                  icon: Icons.warning_amber_rounded,
+                  iconColor: badgeColor,
+                  cardBgColor: cardBgColor,
+                  borderColor: borderColor,
+                  textColor: textColor,
+                  subtitleColor: subtitleColor,
+                  accentColor: const Color(0xFF1ABC9C),
+                  initiallyExpanded: false,
+                  previewBadge: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: badgeColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(100),
+                      border: Border.all(
+                        color: badgeColor.withValues(alpha: 0.3),
+                      ),
+                    ),
+                    child: Text(
+                      _isLoadingMonitoring
+                          ? 'Memuat monitoring...'
+                          : '$totalStunted/$totalMonitored Stunting (${overallPct.toStringAsFixed(1)}%)',
+                      style: GoogleFonts.outfit(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.bold,
+                        color: badgeColor,
+                      ),
+                    ),
+                  ),
+                  child: WilayahMonitoringPanel(
+                    overviewMetrics: [
+                      WilayahOverviewMetric(
+                        icon: Icons.groups_rounded,
+                        label: 'TOTAL ANAK TERPANTAU',
+                        value: '$totalMonitored Anak',
+                        color: textColor,
+                      ),
+                      WilayahOverviewMetric(
+                        icon: Icons.trending_down_rounded,
+                        label: 'TERINDIKASI STUNTING',
+                        value: '$totalStunted Anak',
+                        color: badgeColor,
+                      ),
+                      WilayahOverviewMetric(
+                        icon: Icons.percent_rounded,
+                        label: 'PREVALENSI STUNTING',
+                        value: '${overallPct.toStringAsFixed(1)}%',
+                        color: const Color(0xFFE67E22),
+                      ),
+                      WilayahOverviewMetric(
+                        icon: Icons.map_rounded,
+                        label: 'WILAYAH TERDAMPAK',
+                        value:
+                            '$impactedAreas/${_wilayahStats.length} (${totalSevere}S/${totalMild}P)',
+                        color: const Color(0xFF3498DB),
+                      ),
+                    ],
+                    areaSummaries: areaSummaries,
+                    sectionTitle:
+                        'SEBARAN STUNTING PER BAGIAN WILAYAH (TAP UNTUK FILTER DAFTAR)',
+                    emptyMessage:
+                        'Memuat data monitoring stunting per wilayah...',
+                    selectedWilayah: _selectedWilayah,
+                    onSelectWilayah: _toggleWilayahFilter,
+                    cardBgColor: cardBgColor,
+                    borderColor: borderColor,
+                    textColor: textColor,
+                    subtitleColor: subtitleColor,
+                    accentColor: const Color(0xFF1ABC9C),
+                    isDark: isDark,
+                    isMobile: isMobile,
+                  ),
+                );
+              },
+            ),
+
             const SizedBox(height: 20),
 
             // Peta Lokasi Pasien Anak & Balita (Geotagging & Batas Wilayah RevGeo API)
             VitaScaleChildMapCard(
               children: filtered,
+              monitoringItems: _monitoringItems,
+              wilayahStats: _wilayahStats,
+              revGeoVillages: _revGeoVillages,
+              province: _province,
+              district: _district,
+              subDistrict: _subDistrict,
+              selectedWilayah: _selectedWilayah,
+              onSelectWilayah: _toggleWilayahFilter,
               cardBgColor: cardBgColor,
               borderColor: borderColor,
               textColor: textColor,
@@ -455,11 +792,16 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                     hintText: 'Cari Nama Anak, NIK, atau Nama Orang Tua...',
                     onChanged: (v) {
                       _searchQuery = v;
-                      _loadChildren();
+                      _searchDebounce?.cancel();
+                      _searchDebounce = Timer(
+                        const Duration(milliseconds: 350),
+                        () => _loadChildren(resetPage: true),
+                      );
                     },
                     onClear: () {
+                      _searchDebounce?.cancel();
                       _searchQuery = '';
-                      _loadChildren();
+                      _loadChildren(resetPage: true);
                     },
                   ),
                 ),
@@ -496,7 +838,10 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                             return DropdownMenuItem(value: f, child: Text(f));
                           }).toList(),
                       onChanged: (v) {
-                        if (v != null) setState(() => _selectedFilter = v);
+                        if (v != null) {
+                          setState(() => _selectedFilter = v);
+                          _loadChildren(resetPage: true);
+                        }
                       },
                     ),
                   ),
@@ -512,7 +857,55 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
               ],
             ),
 
-            const SizedBox(height: 18),
+            const SizedBox(height: 12),
+            if (_selectedWilayah != null) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1ABC9C).withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: const Color(0xFF1ABC9C).withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.filter_alt_rounded,
+                      size: 16,
+                      color: Color(0xFF1ABC9C),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Menampilkan pasien wilayah: $_selectedWilayah',
+                        style: GoogleFonts.outfit(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: textColor,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => _toggleWilayahFilter(_selectedWilayah!),
+                      child: Text(
+                        'Tampilkan Semua',
+                        style: GoogleFonts.outfit(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: const Color(0xFF1ABC9C),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ] else
+              const SizedBox(height: 6),
 
             // Daftar Kartu Pasien Anak
             if (_isLoading)
@@ -536,7 +929,7 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                 textColor: textColor,
                 subtitleColor: subtitleColor,
               )
-            else
+            else ...[
               ListView.separated(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
@@ -546,6 +939,9 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                 itemBuilder: (context, index) {
                   final child = filtered[index];
                   final isUnder24 = child.isUnder24Months;
+                  final monItem =
+                      _monitoringByKey[child.id] ??
+                      _monitoringByKey[child.nik];
 
                   return CustomCard(
                     color: cardBgColor,
@@ -587,20 +983,20 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
-                                  Flexible(
-                                    child: Text(
-                                      child.name,
-                                      style: GoogleFonts.outfit(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w900,
-                                        color: textColor,
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
+                                  Text(
+                                    child.name,
+                                    style: GoogleFonts.outfit(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w900,
+                                      color: textColor,
                                     ),
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                  const SizedBox(width: 8),
                                   StatusBadge(
                                     label: child.gender == 'L' ? 'L' : 'P',
                                     color: child.gender == 'L'
@@ -609,16 +1005,12 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                                     fontSize: 9,
                                     showDot: false,
                                   ),
-                                  const SizedBox(width: 6),
                                   if (child.isBalita)
-                                    Padding(
-                                      padding: const EdgeInsets.only(right: 6),
-                                      child: StatusBadge(
-                                        label: 'BALITA',
-                                        color: const Color(0xFF1ABC9C),
-                                        fontSize: 8.5,
-                                        showDot: false,
-                                      ),
+                                    StatusBadge(
+                                      label: 'BALITA',
+                                      color: const Color(0xFF1ABC9C),
+                                      fontSize: 8.5,
+                                      showDot: false,
                                     ),
                                   StatusBadge(
                                     label: isUnder24
@@ -629,6 +1021,18 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                                         : const Color(0xFFE67E22),
                                     fontSize: 9,
                                   ),
+                                  if (monItem != null && monItem.hasScreening)
+                                    StatusBadge(
+                                      label: monItem.isStunting
+                                          ? 'STUNTING (${monItem.statusStunting})'
+                                          : 'NORMAL (TB/U)',
+                                      color: monItem.isSevereStunting
+                                          ? const Color(0xFFE74C3C)
+                                          : (monItem.isStunting
+                                                ? const Color(0xFFE67E22)
+                                                : const Color(0xFF27AE60)),
+                                      fontSize: 8.5,
+                                    ),
                                 ],
                               ),
                               const SizedBox(height: 4),
@@ -691,6 +1095,42 @@ class _VitaScaleDataAnakPageState extends ConsumerState<VitaScaleDataAnakPage> {
                   );
                 },
               ),
+              if (!_isLoading && filtered.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Container(
+                  decoration: BoxDecoration(
+                    color: cardBgColor,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: borderColor),
+                  ),
+                  child: ReusablePagination(
+                    totalItems: _totalItems > 0 ? _totalItems : filtered.length,
+                    itemsPerPage: _itemsPerPage,
+                    currentPage: _currentPage,
+                    allowedRowOptions: const [10, 25, 50, 100],
+                    onPageChanged: (page) {
+                      setState(() => _currentPage = page);
+                      _loadChildren();
+                    },
+                    onItemsPerPageChanged: (val) {
+                      if (val != null) {
+                        setState(() {
+                          _itemsPerPage = val;
+                          _currentPage = 1;
+                        });
+                        _loadChildren(resetPage: true);
+                      }
+                    },
+                    textColor: textColor,
+                    subtitleColor: subtitleColor,
+                    borderColor: borderColor,
+                    inputBg: cardBgColor,
+                    activeColor: const Color(0xFF1ABC9C),
+                    languageCode: state.language,
+                  ),
+                ),
+              ],
+            ],
           ],
         ),
       ),

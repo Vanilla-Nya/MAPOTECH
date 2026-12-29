@@ -74,8 +74,8 @@ class ChildProfile {
     this.phone,
     required this.address,
     this.photoUrl,
-    this.latitude = -7.9582,
-    this.longitude = 113.9123,
+    this.latitude = -7.98481,
+    this.longitude = 113.99405,
   });
 
   /// Menghitung jumlah bulan penuh dari [birthDate] hingga [referenceDate].
@@ -143,8 +143,8 @@ class ChildProfile {
       phone: json['phone']?.toString(),
       address: json['address']?.toString() ?? 'Puskesmas',
       photoUrl: json['photo_url']?.toString(),
-      latitude: double.tryParse(json['latitude']?.toString() ?? '') ?? -7.9582,
-      longitude: double.tryParse(json['longitude']?.toString() ?? '') ?? 113.9123,
+      latitude: double.tryParse(json['latitude']?.toString() ?? '') ?? -7.98481,
+      longitude: double.tryParse(json['longitude']?.toString() ?? '') ?? 113.99405,
     );
   }
 }
